@@ -1,0 +1,202 @@
+<script setup lang="ts">
+import {
+  ServerSaveModal,
+  ServerTools,
+  UBadge,
+  UButton,
+  UTooltip,
+} from "#components";
+import type { VColumn } from "v-nuxt-ui/types";
+import type { MCPServer } from "~/types/gateway";
+
+const table = useTemplateRef("table");
+const modal = useOverlay().create(ServerSaveModal);
+const api = useServersApi();
+const toolRevisions = reactive<Record<number, number>>({});
+const columns: VColumn<MCPServer>[] = [
+  {
+    accessorKey: "name",
+    header: "服务名称",
+    sortOption: true,
+    filterOption: { type: "input" },
+  },
+  {
+    accessorKey: "namespace",
+    header: "命名空间",
+    sortOption: true,
+    filterOption: { type: "input" },
+  },
+  { accessorKey: "url", header: "MCP 地址", filterOption: { type: "input" } },
+  {
+    accessorKey: "toolCount",
+    header: "工具数",
+    sortOption: true,
+    filterOption: { type: "input-number" },
+    cell: ({ row }) =>
+      h(UButton, {
+        label: `${row.original.toolCount} 个工具`,
+        variant: "link",
+        class: "p-0",
+        "aria-label": `${row.getIsExpanded() ? "收起" : "展开"} ${row.original.name} 的工具`,
+        onClick: () => row.toggleExpanded(),
+      }),
+  },
+  {
+    accessorKey: "enabled",
+    header: "启用状态",
+    filterOption: {
+      type: "select",
+      items: [
+        { label: "启用", value: true },
+        { label: "停用", value: false },
+      ],
+    },
+    cell: ({ row }) =>
+      h(
+        UBadge,
+        {
+          color: row.original.enabled ? "success" : "neutral",
+          variant: "subtle",
+        },
+        () => (row.original.enabled ? "启用" : "停用"),
+      ),
+  },
+  {
+    accessorKey: "status",
+    header: "同步状态",
+    filterOption: {
+      type: "select",
+      items: [
+        { label: "已同步", value: "healthy" },
+        { label: "同步失败", value: "error" },
+        { label: "待同步", value: "pending" },
+      ],
+    },
+    cell: ({ row }) =>
+      h(
+        UBadge,
+        {
+          color:
+            row.original.status === "healthy"
+              ? "success"
+              : row.original.status === "error"
+                ? "error"
+                : "warning",
+          variant: "subtle",
+        },
+        () =>
+          ({ healthy: "已同步", error: "同步失败", pending: "待同步" })[
+            row.original.status
+          ],
+      ),
+  },
+  {
+    accessorKey: "protocolVersion",
+    header: "上游协议",
+    filterOption: { type: "input" },
+    cell: ({ row }) => row.original.protocolVersion || "待协商",
+  },
+  {
+    accessorKey: "lastSyncedAt",
+    header: "最近同步",
+    sortOption: true,
+    filterOption: { type: "date-picker" },
+    cell: ({ row }) =>
+      row.original.lastSyncedAt
+        ? new Date(row.original.lastSyncedAt).toLocaleString("zh-CN", {
+            hour12: false,
+          })
+        : "尚未同步",
+  },
+  {
+    accessorKey: "description",
+    header: "描述",
+    initHide: true,
+    filterOption: { type: "input" },
+  },
+  {
+    accessorKey: "hasHeaders",
+    header: "上游凭证",
+    initHide: true,
+    filterOption: {
+      type: "select",
+      items: [
+        { label: "已配置", value: true },
+        { label: "未配置", value: false },
+      ],
+    },
+    cell: ({ row }) => (row.original.hasHeaders ? "已配置" : "未配置"),
+  },
+  {
+    accessorKey: "lastError",
+    header: "最近错误",
+    initHide: true,
+    cell: ({ row }) =>
+      row.original.lastError
+        ? h(UTooltip, { text: row.original.lastError }, () =>
+            h(
+              "span",
+              { class: "block max-w-60 truncate text-error" },
+              row.original.lastError,
+            ),
+          )
+        : "—",
+  },
+];
+async function sync(row: MCPServer) {
+  const { data } = await api.sync(row.id);
+  if (data.value.error) return;
+  const server = data.value.data;
+  useToast().add({
+    title: server.status === "error" ? "同步失败" : "工具同步完成",
+    description:
+      server.status === "error"
+        ? server.lastError
+        : `已同步 ${server.toolCount} 个工具`,
+    color: server.status === "error" ? "error" : "success",
+  });
+  toolRevisions[row.id] = (toolRevisions[row.id] || 0) + 1;
+  await table.value?.refresh();
+}
+async function toggle(row: MCPServer) {
+  const { data } = await api.setEnabled(row.id, !row.enabled);
+  if (!data.value.error) await table.value?.refresh();
+}
+</script>
+
+<template>
+  <ProTablePage
+    ref="table"
+    name="mcp-servers"
+    cn-name="MCP Server"
+    :use-api-group="useServersApi"
+    :biz-columns="columns"
+    expandable
+    :expand-v-node="
+      (row: MCPServer) =>
+        h(ServerTools, { server: row, revision: toolRevisions[row.id] || 0 })
+    "
+    :disable-row-copy="true"
+    :disable-row-diff="true"
+    :display-fn-in-delete-modal="(row: MCPServer) => row.name"
+    :export-excel="{ filename: 'MCP Server', filenameWithDateTime: true }"
+    :extra-order-query-options="[
+      { field: 'createdAt', label: '创建时间', defaultOpr: 'desc' },
+    ]"
+    :extra-row-actions="[
+      {
+        label: '同步工具',
+        icon: 'i-lucide-refresh-cw',
+        asyncFn: withRowErrorToast(sync),
+      },
+      {
+        label: '切换启用状态',
+        icon: 'i-lucide-power',
+        asyncFn: withRowErrorToast(toggle),
+      },
+    ]"
+    @edit-row-from-modal="
+      async (row: MCPServer) => await modal.open({ model: row }).result
+    "
+  />
+</template>

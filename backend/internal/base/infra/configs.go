@@ -1,0 +1,108 @@
+package infra
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/ronannnn/infra/cfg"
+	"github.com/ronannnn/infra/log"
+	"github.com/spf13/viper"
+)
+
+const (
+	ApplicationName    = "veken-mcp-gateway"
+	ApplicationVersion = "0.1.0"
+	ConfigDir          = "configs"
+	ConfigEnvKey       = "VEKEN_MCP_GATEWAY_CONFIG"
+	ConfigDefaultFile  = "config.default.toml"
+)
+
+// DbCfg describes the gateway's SQLite storage, rather than DSH's PostgreSQL DB.
+type DbCfg struct {
+	Path string `mapstructure:"path"`
+}
+
+type WebCfg struct {
+	StaticDir string `mapstructure:"static-dir"`
+}
+
+type Cfg struct {
+	Sys cfg.Sys `mapstructure:"sys"`
+	Log log.Cfg `mapstructure:"log"`
+	Db  DbCfg   `mapstructure:"db"`
+	Web WebCfg  `mapstructure:"web"`
+}
+
+func configFilepath() string {
+	if value := os.Getenv(ConfigEnvKey); value != "" {
+		return value
+	}
+	name := filepath.Join(ConfigDir, ConfigDefaultFile)
+	if _, err := os.Stat(name); os.IsNotExist(err) {
+		// Also support running the built binary from the repository root.
+		if alternate := filepath.Join("backend", name); fileExists(alternate) {
+			return alternate
+		}
+	}
+	return name
+}
+
+func fileExists(name string) bool {
+	stat, err := os.Stat(name)
+	return err == nil && !stat.IsDir()
+}
+
+func NewCfg(filename string) (*Cfg, error) {
+	config := &Cfg{
+		Sys: cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
+		Log: log.Cfg{Level: "info", LogInConsole: true},
+		Db:  DbCfg{Path: ".data/gateway.db"},
+	}
+	// Read once at startup. Mutating injected DB/server settings during a file
+	// watcher callback would not reconfigure those resources and would race.
+	v := viper.New()
+	v.SetConfigFile(filename)
+	v.SetConfigType("toml")
+	if err := v.ReadInConfig(); err != nil {
+		return nil, fmt.Errorf("load config %s: %w", filename, err)
+	}
+	if err := v.UnmarshalExact(config); err != nil {
+		return nil, fmt.Errorf("decode config %s: %w", filename, err)
+	}
+	if value := os.Getenv("GATEWAY_ADDR"); value != "" {
+		host, port, err := net.SplitHostPort(value)
+		if err != nil {
+			return nil, fmt.Errorf("GATEWAY_ADDR: %w", err)
+		}
+		portNumber, err := strconv.Atoi(port)
+		if err != nil {
+			return nil, fmt.Errorf("GATEWAY_ADDR port: %w", err)
+		}
+		config.Sys.HttpAddr, config.Sys.HttpPort = host, portNumber
+	}
+	if value := os.Getenv("GATEWAY_DB"); value != "" {
+		config.Db.Path = value
+	}
+	if value, ok := os.LookupEnv("GATEWAY_STATIC"); ok {
+		config.Web.StaticDir = value
+	}
+	if config.Sys.HttpPort < 1 || config.Sys.HttpPort > 65535 {
+		return nil, fmt.Errorf("sys.http-port must be between 1 and 65535")
+	}
+	if strings.TrimSpace(config.Db.Path) == "" {
+		return nil, fmt.Errorf("db.path must not be empty")
+	}
+	return config, nil
+}
+
+// Loading happens inside Wire, not during package initialization, so startup
+// failures are returned and tests can inject configuration without global state.
+func ProvideCfg() (*Cfg, error)     { return NewCfg(configFilepath()) }
+func ProvideSysCfg(c *Cfg) *cfg.Sys { return &c.Sys }
+func ProvideLogCfg(c *Cfg) *log.Cfg { return &c.Log }
+func ProvideDbCfg(c *Cfg) *DbCfg    { return &c.Db }
+func ProvideWebCfg(c *Cfg) *WebCfg  { return &c.Web }

@@ -1,0 +1,139 @@
+# Veken MCP Gateway
+
+集团 MCP 工具统一入口。管理后台注册远程 MCP Server，自动同步工具，然后通过一个 `/mcp` 地址向客户端提供工具发现和调用。
+
+## 快速开始
+
+需要 Go 1.26+、Node.js 22.12+、pnpm 11。`github.com/ronannnn/infra` 需要当前环境具有依赖读取权限。
+
+```sh
+pnpm install
+cp backend/configs/config.example.toml backend/configs/config.default.toml
+pnpm wire
+pnpm dev
+```
+
+开发进程会同时启动：
+
+| 服务              | 默认地址               |
+| ----------------- | ---------------------- |
+| 管理后台          | http://127.0.0.1:5178  |
+| Go 管理 API / MCP | http://127.0.0.1:18080 |
+
+如果前端端口被占用，Nuxt 会在启动输出中给出实际地址。默认后端只监听本机。按 Ctrl+C 结束整组进程。
+
+1. 打开管理后台，点击 **新增**。
+2. 填写实际 MCP Server 的名称、命名空间和 Streamable HTTP 地址，例如 Nuxt UI：`https://ui.nuxt.com/mcp`，命名空间为 `nuxt-ui`。
+3. 可先测试连接，再保存。注册后自动同步上游公开的工具。
+4. 在「MCP Server」点击工具数量或行首展开按钮，查看工具列表、定义和参数，并控制工具启停。
+5. 客户端连接 `http://127.0.0.1:5178/mcp`，或直接连接后端 `http://127.0.0.1:18080/mcp`。
+
+后台的「接入指南」会展示当前访问地址对应的配置和请求示例。
+
+前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」和「接入指南」，分别位于 `/servers`、`/connect`。工具列表放入 Server 行展开区，使用紧凑列表展示描述、网关工具名、定义与启停开关；按服务加载，每次最多 20 条，工具较多时可继续加载；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+
+## 管理表格 API
+
+原生 `useApi` 调用下列接口，统一响应为 `{success, code, showType, data}`：
+
+| 接口                                                | 用途                                  |
+| --------------------------------------------------- | ------------------------------------- |
+| `POST /api/v1/servers/countlist`、`/list`、`/count` | 服务分页列表、列表、数量              |
+| `POST /api/v1/tools/countlist`、`/list`、`/count`   | 工具分页列表、列表、数量              |
+| `POST /api/v1/servers`                              | 创建服务并同步                        |
+| `PUT /api/v1/servers`                               | 更新服务并同步，body 含 id 和 version |
+| `POST /api/v1/servers/batch-delete`                 | 事务批量删除，body 为 `{ids: [...]}`  |
+| `PUT /api/v1/servers/{id}/enabled`                  | 服务启停，body 为 `{enabled: true}`   |
+| `PUT /api/v1/tools/{id}/enabled`                    | 工具启停，body 为 `{enabled: true}`   |
+
+查询使用 go-infra `Query`：`pagination`、`whereQuery` 和 `orderQuery`。分页从 1 开始、每页最多 500 条；`pageNum: 0, pageSize: 0` 用于全量导出。列表返回 `{list,total,pageNum,pageSize}`，count 返回数量。允许嵌套条件组与公开目录字段，禁止查询凭证、任意 SQL 或自定义字段；列表只返回凭证是否已配置。
+
+## 协议范围
+
+本版支持 **MCP 2026-07-28** 的 Streamable HTTP，通过官方 Go SDK v1.8.0 实现：
+
+- `server/discover`、`tools/list`、`tools/call`。
+- 使用每次请求的 `_meta`、`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name`，不需要旧版 `initialize` 握手。
+- 接收上游 JSON 和请求级 SSE 响应，支持工具分页同步、结构化输出和工具错误。
+- 工具 `x-mcp-header` 参数由 SDK 在网关入口校验，再转发到上游。
+- 对外入口使用 2026-07-28；上游 Streamable HTTP 自动协商 2026-07-28、2025-11-25、2025-06-18 或 2025-03-26，由官方 SDK 处理初始化和会话差异。后台连接测试与服务列表显示实际协商版本。
+
+本期聚焦工具聚合，不聚合 Resources、Prompts，也不提供 stdio、本地进程管理、跨网关 sampling / elicitation、Tasks 或订阅能力。使用旧版协议的客户端需要先升级；客户端配置中的 `url` 字段格式应以各客户端文档为准。
+
+协议参考：[2026-07-28 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)、[Streamable HTTP 规范](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/transports/streamable-http.mdx)。
+
+## 代码检查
+
+```sh
+pnpm check
+```
+
+执行前端类型检查及 Go 静态检查。项目仅保留正式网关和管理后台代码。
+
+## 构建与运行
+
+```sh
+pnpm build
+GATEWAY_STATIC="$PWD/frontend/.output/public" ./bin/gateway
+```
+
+构建后的 Go 进程同时提供管理页面、管理 API 和 MCP Endpoint。开发时由 Nuxt 转发 `/api`、`/mcp` 到 Go 服务。
+
+后端沿用 veken-dsh 的 `cmd → base.WireSet / repo.WireSet / service.WireSet / handler.WireSet / router.WireSet` 组织方式。`cmd/main.go` 只负责初始化和运行；`InitHttpServer` 由 Wire 生成，启动失败及退出时会清理数据库和日志资源。`internal/base/server/http.go` 嵌入 infra 的 `BaseHttpServer`，保留 MCP 入口需要的 HTTP 头部限制、超时和优雅退出。
+
+配置在启动时读取一次，修改后重启服务。默认读取 `configs/config.default.toml`，从仓库根目录运行时也会查找 `backend/configs/config.default.toml`；通过 `VEKEN_MCP_GATEWAY_CONFIG` 指定配置文件。配置包含 `[sys]`、`[log]`、SQLite `[db]`、静态文件 `[web]`，路径相对于进程工作目录。既有 `GATEWAY_ADDR`、`GATEWAY_DB`、`GATEWAY_STATIC` 环境变量优先于 TOML。
+
+新增构造函数或修改 WireSet 后，在仓库根目录执行：
+
+```sh
+pnpm wire
+```
+
+生成工具已由 `backend/go.mod` 固定版本，无需全局安装 Wire。`wire_gen.go` 应与源码一起保存，不手动编辑。也可在 backend 内执行 `go tool wire ./cmd`。部署时将 `configs/config.example.toml` 复制为部署配置，再用 `VEKEN_MCP_GATEWAY_CONFIG` 指向它。
+
+| 环境变量                   | 默认值             | 用途                               |
+| -------------------------- | ------------------ | ---------------------------------- |
+| `VEKEN_MCP_GATEWAY_CONFIG` | 默认配置文件       | 指定 TOML 配置文件                 |
+| `GATEWAY_ADDR`             | `127.0.0.1:18080`  | Go 监听地址                        |
+| `GATEWAY_DB`               | `.data/gateway.db` | SQLite 路径，相对于启动目录        |
+| `GATEWAY_STATIC`           | 空                 | 构建后的前端静态目录，建议绝对路径 |
+
+直接运行构建产物与使用 `pnpm dev` 的工作目录不同。如需复用开发数据，设置 `GATEWAY_DB="$PWD/backend/.data/gateway.db"`。若改变后端端口，同时修改或配置前端开发代理目标。
+
+当前按首期约定不提供登录、API Key 或授权；所有接入者都能管理服务并调用已启用工具。上游固定凭证保存在 SQLite 中，仅供本地或受控内网试用；接口不会回显已保存的请求头。请求头编辑留空表示保留，勾选清除表示删除。
+
+## 目录与设计
+
+```text
+backend/
+  cmd/main.go       网关入口
+  cmd/wire.go       Wire 注入声明
+  cmd/wire_gen.go   Wire 生成的装配与清理
+  configs/          TOML 默认配置与示例
+  internal/base/    配置 Provider、日志、数据库、HTTP Server
+  internal/model/   infra Base 实体与请求 DTO
+  internal/repo/    GORM / SQLite，组合 infra 泛型 Repo
+  internal/service/ 注册、工具同步、命名空间、调用路由
+  internal/handler/ 管理 API 与 MCP HTTP 接入
+  internal/router/  Chi 路由
+frontend/
+  app/layouts/      ProLayoutDefault 原生布局（无认证环境页脚）
+  app/constants/    静态菜单定义
+  app/plugins/      菜单初始化
+  app/components/   v-nuxt-ui 原生保存弹窗与工具定义
+  app/pages/        MCP Server、工具目录兼容页、接入指南
+  app/composables/  管理 API 调用
+scripts/dev.mjs     本地进程启动与退出
+```
+
+后端采用 go-infra 的实体基础字段、泛型 Repo、日志能力以及 Router → Handler → Service → Repo 分层。连接和同步涉及外部副作用，使用专门的业务接口，避免通用 CRUD 绕开同步流程。
+
+工具目录保存在 SQLite，`tools/list` 不访问上游。同步整批事务替换，保留仍存在工具的 ID 和启停状态，移除上游已删除的工具。失败保留上次成功目录及同步时间。修改上游地址或凭证时先清除旧来源目录，防止旧工具被路由至新服务。
+
+每次调用重新检查启停状态，通过官方 SDK 创建短时上游连接并发起调用；连接、同步和执行均有超时，客户端取消会传播至上游。当前优先正确性，不包含连接池、多实例配置协调和高可用调度。
+
+命名空间创建后不可修改。常见工具名为 `namespace__name`；特殊字符使用 UTF-8 十六进制编码，超长名称使用 SHA-256 摘要，避免名称映射冲突。Toolset 是未来可按场景挑选并组合多个来源工具的独立实体，本期未实现。
+
+`pnpm-workspace.yaml` 对 v-nuxt-ui 0.3.32 补充其运行时导入但未声明的 Vue Flow 依赖，并通过 `patches/v-nuxt-ui@0.3.32.patch` 为原生布局增加可选 footer 插槽，用于展示当前无认证环境。未覆盖插槽时组件保留默认用户菜单；使用锁文件固定依赖和补丁。
+
+管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。

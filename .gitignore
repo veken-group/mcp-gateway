@@ -1,0 +1,12 @@
+node_modules/
+.nuxt/
+.output/
+.data/
+*.log
+.DS_Store
+.env
+bin/
+wire_gen.go
+config.default.toml
+
+/frontend/dist

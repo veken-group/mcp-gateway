@@ -1,0 +1,19 @@
+package base
+
+import (
+	"github.com/google/wire"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra/db"
+	"github.com/veken/veken-mcp-gateway/internal/base/server"
+)
+
+var WireSet = wire.NewSet(
+	infra.ProvideCfg,
+	infra.ProvideSysCfg,
+	infra.ProvideLogCfg,
+	infra.ProvideDbCfg,
+	infra.ProvideWebCfg,
+	infra.ProvideLog,
+	db.ProvideService,
+	server.NewHttpServer,
+)

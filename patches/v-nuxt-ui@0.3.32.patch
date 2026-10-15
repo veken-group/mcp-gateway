@@ -1,0 +1,30 @@
+diff --git a/dist/runtime/components/layout/default.vue b/dist/runtime/components/layout/default.vue
+index 3903caa7177a4d443815c0fccc5532a79332c300..e9622ef55aaef8b7481db0d219f8e56dc851165a 100644
+--- a/dist/runtime/components/layout/default.vue
++++ b/dist/runtime/components/layout/default.vue
+@@ -91,11 +91,13 @@ watch(
+       </template>
+ 
+       <template #footer="{ state }">
++        <slot name="footer" :state="state">
+         <LayoutUserMenu
+           :collapsed="state === 'collapsed'"
+           :items="userMenuItems"
+           class="flex-1"
+         />
++        </slot>
+       </template>
+     </USidebar>
+ 
+diff --git a/dist/runtime/components/layout/default.vue.d.ts b/dist/runtime/components/layout/default.vue.d.ts
+index e461390026230478e872e8bee264b5d17be34831..a760349126c890dcdf6d1c2aae66f8886c0079a3 100644
+--- a/dist/runtime/components/layout/default.vue.d.ts
++++ b/dist/runtime/components/layout/default.vue.d.ts
+@@ -5,6 +5,7 @@ type __VLS_Props = {
+ };
+ declare var __VLS_47: {};
+ type __VLS_Slots = {} & {
++    footer?: (props: { state: string }) => any;
+     default?: (props: typeof __VLS_47) => any;
+ };
+ declare const __VLS_base: import("vue").DefineComponent<__VLS_Props, {}, {}, {}, {}, import("vue").ComponentOptionsMixin, import("vue").ComponentOptionsMixin, {}, string, import("vue").PublicProps, Readonly<__VLS_Props> & Readonly<{}>, {}, {}, {}, {}, string, import("vue").ComponentProvideOptions, false, {}, any>;

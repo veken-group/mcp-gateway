@@ -1,0 +1,14 @@
+{
+  "name": "veken-mcp-gateway",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "pnpm --dir frontend generate && cd backend && go build -o ../bin/gateway ./cmd",
+    "check": "pnpm --dir frontend typecheck && cd backend && go vet ./...",
+    "wire": "cd backend && go tool wire ./cmd"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10"
+  }
+}

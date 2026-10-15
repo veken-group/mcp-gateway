@@ -1,0 +1,66 @@
+package model
+
+import (
+	infraModel "github.com/ronannnn/infra/model"
+	"net/http"
+	"time"
+)
+
+const ProtocolVersion = "2026-07-28"
+
+type Server struct {
+	infraModel.Base
+	Name            *string    `json:"name"`
+	Namespace       *string    `json:"namespace" gorm:"uniqueIndex;not null"`
+	URL             *string    `json:"url"`
+	Description     *string    `json:"description"`
+	Enabled         bool       `json:"enabled"`
+	Headers         string     `json:"-"`
+	Status          string     `json:"status"`
+	ProtocolVersion string     `json:"protocolVersion"`
+	LastError       string     `json:"lastError"`
+	LastSyncedAt    *time.Time `json:"lastSyncedAt"`
+	ToolCount       int        `json:"toolCount" gorm:"-"`
+	HasHeaders      bool       `json:"hasHeaders" gorm:"-"`
+}
+
+func (Server) TableName() string { return "mcp_servers" }
+func (m Server) WithOprFromReq(r *http.Request) infraModel.Crudable {
+	m.OprBy = infraModel.GetOprFromReq(r)
+	return m
+}
+func (m Server) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
+	m.OprBy = infraModel.GetUpdaterFromReq(r)
+	return m
+}
+
+type Tool struct {
+	infraModel.Base
+	ServerId    uint   `json:"serverId" gorm:"uniqueIndex:server_tool"`
+	Name        string `json:"name" gorm:"uniqueIndex:server_tool"`
+	GatewayName string `json:"gatewayName" gorm:"uniqueIndex"`
+	Definition  string `json:"-"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func (Tool) TableName() string { return "mcp_tools" }
+func (m Tool) WithOprFromReq(r *http.Request) infraModel.Crudable {
+	m.OprBy = infraModel.GetOprFromReq(r)
+	return m
+}
+func (m Tool) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
+	m.OprBy = infraModel.GetUpdaterFromReq(r)
+	return m
+}
+
+// Headers is optional on update: omitted keeps credentials, {} clears them.
+type ServerInput struct {
+	Id          uint               `json:"id"`
+	Version     *int64             `json:"version"`
+	Name        string             `json:"name"`
+	Namespace   string             `json:"namespace"`
+	URL         string             `json:"url"`
+	Description string             `json:"description"`
+	Enabled     *bool              `json:"enabled"`
+	Headers     *map[string]string `json:"headers"`
+}
