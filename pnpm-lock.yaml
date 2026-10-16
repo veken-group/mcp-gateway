@@ -4,10 +4,7 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-packageExtensionsChecksum: sha256-7mAKTgl7ApK2j5cldYW++Bh6u9caGY0BGPvnPMggvYc=
-
-patchedDependencies:
-  v-nuxt-ui@0.3.32: 21b89065fa7257cf285b58e320a85a2d4f573318c2c46f0018b4c20e334411b1
+packageExtensionsChecksum: sha256-h0gVtlBgyK89lOTxIMn4EtiI3durspFHhg5sbSfzADA=
 
 importers:
 
@@ -38,8 +35,8 @@ importers:
         specifier: ^4.1.0
         version: 4.3.3
       v-nuxt-ui:
-        specifier: 0.3.32
-        version: 0.3.32(patch_hash=21b89065fa7257cf285b58e320a85a2d4f573318c2c46f0018b4c20e334411b1)(b4b1b5ee7ed5835461a53159e31d574f)
+        specifier: 0.3.33
+        version: 0.3.33(b4b1b5ee7ed5835461a53159e31d574f)
       vue:
         specifier: ^3.5.0
         version: 3.5.43(typescript@5.9.3)
@@ -4777,6 +4774,10 @@ packages:
     resolution: {integrity: sha512-49cGhUbXj8Qenv0iTMxA1cFBzxXoctpC9Ujd77t1WcbJIr6nF/eI7g/8MgxrYldFRuAXvja7xQRwavoW7kgrxQ==}
     engines: {node: ^10 || ^12 || >=14}
 
+  postcss@8.5.30:
+    resolution: {integrity: sha512-zkd+e9S1AQHhmaBKye9zlFHWjOwVgqXl1q3ECYy8561K7qxR2cREf/STLskulBFd78k6AOFeA+ff1TtEzk9bAA==}
+    engines: {node: ^10 || ^12 || >=14}
+
   powershell-utils@0.2.1:
     resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
     engines: {node: '>=20'}
@@ -5675,8 +5676,8 @@ packages:
     deprecated: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
     hasBin: true
 
-  v-nuxt-ui@0.3.32:
-    resolution: {integrity: sha512-IWwvdcDlCdIzo6FJJkeqVvE/tnfw5g8Pho84NnQxswDx9QZoH51ipiZFkB/zYyuh4Fghx19DoaWQtGN/ATrVpw==}
+  v-nuxt-ui@0.3.33:
+    resolution: {integrity: sha512-0VN1NCipTPhgDRSsfvbExKEyGiE7ZWyqjQldrAy/5k81mKLBilkvwJ+/rjX5dyz5pi8Dda0Ro4qy46xAXi2H9Q==}
     peerDependencies:
       '@nuxt/ui': ^4.5.0
       '@nuxtjs/i18n': ^10.2.3
@@ -8512,7 +8513,7 @@ snapshots:
       '@vue/shared': 3.5.43
       estree-walker: 2.0.2
       magic-string: 0.30.21
-      postcss: 8.5.29
+      postcss: 8.5.30
       source-map-js: 1.2.2
 
   '@vue/compiler-ssr@3.5.43':
@@ -11512,6 +11513,12 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
+  postcss@8.5.30:
+    dependencies:
+      nanoid: 3.3.20
+      picocolors: 1.1.1
+      source-map-js: 1.2.2
+
   powershell-utils@0.2.1: {}
 
   prelude-ls@1.2.1: {}
@@ -12624,7 +12631,7 @@ snapshots:
   uuid@8.3.2:
     optional: true
 
-  v-nuxt-ui@0.3.32(patch_hash=21b89065fa7257cf285b58e320a85a2d4f573318c2c46f0018b4c20e334411b1)(b4b1b5ee7ed5835461a53159e31d574f):
+  v-nuxt-ui@0.3.33(b4b1b5ee7ed5835461a53159e31d574f):
     dependencies:
       '@nuxt/kit': 4.6.1(@nuxt/schema@4.6.1)(confbox@0.2.4)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@0.30.21)(mlly@1.8.2)(oxc-parser@0.141.0)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))
       '@nuxt/ui': 4.11.3(ece098a370690a7a8754701637806805)
@@ -12763,7 +12770,7 @@ snapshots:
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
-      postcss: 8.5.29
+      postcss: 8.5.30
       rolldown: 1.2.13
       tinyglobby: 0.2.17
     optionalDependencies:

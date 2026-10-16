@@ -11,7 +11,7 @@
   "dependencies": {
     "nuxt": "4.6.1",
     "@nuxt/ui": "4.11.3",
-    "v-nuxt-ui": "0.3.32",
+    "v-nuxt-ui": "0.3.33",
     "@vueuse/nuxt": "14.3.0",
     "@nuxtjs/i18n": "10.6.0",
     "@iconify-json/lucide": "^1.2.0",

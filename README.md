@@ -134,6 +134,6 @@ scripts/dev.mjs     本地进程启动与退出
 
 命名空间创建后不可修改。常见工具名为 `namespace__name`；特殊字符使用 UTF-8 十六进制编码，超长名称使用 SHA-256 摘要，避免名称映射冲突。Toolset 是未来可按场景挑选并组合多个来源工具的独立实体，本期未实现。
 
-`pnpm-workspace.yaml` 对 v-nuxt-ui 0.3.32 补充其运行时导入但未声明的 Vue Flow 依赖，并通过 `patches/v-nuxt-ui@0.3.32.patch` 为原生布局增加可选 footer 插槽，用于展示当前无认证环境。未覆盖插槽时组件保留默认用户菜单；使用锁文件固定依赖和补丁。
+使用发布版 `v-nuxt-ui 0.3.33`，直接复用其 footer 插槽、`toolbarPortal` / `toolbarVisible` 和模态查询按钮修复，不再使用本地路径依赖或补丁。`pnpm-workspace.yaml` 补充该版本运行时导入但尚未声明的 Vue Flow 依赖。
 
 管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
