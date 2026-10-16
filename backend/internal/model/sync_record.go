@@ -10,6 +10,8 @@ type ToolSyncRecord struct {
 	ServerName   string     `json:"serverName"`
 	Namespace    string     `json:"namespace"`
 	Trigger      string     `json:"trigger" gorm:"index"`
+	ScheduledDay string     `json:"scheduledDay"`
+	ScheduleKey  *string    `json:"-" gorm:"uniqueIndex"`
 	Attempt      int        `json:"attempt"`
 	Status       string     `json:"status" gorm:"index"`
 	StartedAt    time.Time  `json:"startedAt" gorm:"index"`

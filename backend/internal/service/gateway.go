@@ -34,23 +34,27 @@ type ValidationError struct{ Message string }
 func (e ValidationError) Error() string { return e.Message }
 
 type Gateway struct {
-	Repo *repo.Gateway
-	mu   sync.Mutex
+	Repo   *repo.Gateway
+	Health *Health
+	mu     sync.Mutex
 }
 
-func New(r *repo.Gateway) (*Gateway, error) {
+func New(r *repo.Gateway, health *Health) (*Gateway, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := r.RecoverSyncRecords(ctx); err != nil {
 		return nil, err
 	}
-	return &Gateway{Repo: r}, nil
+	return &Gateway{Repo: r, Health: health}, nil
 }
 
 func validateInput(in *model.ServerInput) error {
 	in.Name = strings.TrimSpace(in.Name)
 	in.URL = strings.TrimSpace(in.URL)
 	in.Namespace = strings.TrimSpace(in.Namespace)
+	if in.HealthCheckMethod != nil && *in.HealthCheckMethod != "auto" && *in.HealthCheckMethod != "ping" && *in.HealthCheckMethod != "list_tools" {
+		return ValidationError{"健康检查方法无效"}
+	}
 	if in.Name == "" || len(in.Name) > 100 {
 		return ValidationError{"名称必填，且不能超过 100 字节"}
 	}
@@ -105,7 +109,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 			return nil, ValidationError{"服务配置已变更，请刷新后重新编辑"}
 		}
 	} else {
-		server = &model.Server{Enabled: true, Status: "pending", Headers: "{}"}
+		server = &model.Server{Enabled: true, Status: "pending", Headers: "{}", HealthCheckEnabled: true, HealthCheckMethod: "auto", HealthGeneration: 1}
 	}
 	var existing int64
 	if err := s.Repo.DB.WithContext(ctx).Unscoped().Model(&model.Server{}).Where("namespace = ? AND id <> ?", in.Namespace, id).Count(&existing).Error; err != nil {
@@ -115,6 +119,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		return nil, ErrConflict
 	}
 	oldURL := server.URL
+	oldEnabled, oldHealthEnabled, oldHealthMethod := server.Enabled, server.HealthCheckEnabled, server.HealthCheckMethod
 	headersChanged := false
 	if in.Headers != nil {
 		b, _ := json.Marshal(*in.Headers)
@@ -128,8 +133,28 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if in.Enabled != nil {
 		server.Enabled = *in.Enabled
 	}
+	if in.HealthCheckEnabled != nil {
+		server.HealthCheckEnabled = *in.HealthCheckEnabled
+	}
+	if in.HealthCheckMethod != nil {
+		server.HealthCheckMethod = *in.HealthCheckMethod
+	}
+	healthChanged := (oldURL != nil && *oldURL != in.URL) || headersChanged || oldEnabled != server.Enabled || oldHealthEnabled != server.HealthCheckEnabled || oldHealthMethod != server.HealthCheckMethod
+	if id != 0 && healthChanged {
+		server.HealthGeneration++
+	}
 	if id == 0 {
-		if err := s.Repo.Servers.Create(ctx, s.Repo.DB, server); err != nil {
+		if err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			requested := server.HealthCheckEnabled
+			if err := s.Repo.Servers.Create(ctx, tx, server); err != nil {
+				return err
+			}
+			if !requested {
+				server.HealthCheckEnabled = false
+				return tx.Model(&model.Server{}).Where("id = ?", server.Id).UpdateColumn("health_check_enabled", false).Error
+			}
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	} else {
@@ -144,12 +169,26 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			return tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration}).Error
+			if result != nil {
+				return result
+			}
+			if healthChanged {
+				kind := "config_reset"
+				if !server.Enabled || !server.HealthCheckEnabled {
+					kind = "monitor_paused"
+				} else if !oldEnabled || !oldHealthEnabled {
+					kind = "monitor_resumed"
+				}
+				return repo.ResetServerHealth(tx, server, kind)
+			}
+			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
+	s.Health.Notify()
 	trigger := "create"
 	if id != 0 {
 		trigger = "update"
@@ -233,6 +272,7 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.Health.Notify()
 	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Unscoped().Delete(&model.Server{}, ids)
 		if result.Error != nil {
@@ -241,24 +281,48 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 		if result.RowsAffected != int64(len(ids)) {
 			return ErrNotFound
 		}
+		if err := tx.Where("server_id IN ?", ids).Delete(&model.ServerHealthState{}).Error; err != nil {
+			return err
+		}
 		return tx.Unscoped().Where("server_id IN ?", ids).Delete(&model.Tool{}).Error
 	})
 }
 func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var entity any = &model.Server{}
 	if tool {
-		entity = &model.Tool{}
+		result := s.Repo.DB.WithContext(ctx).Model(&model.Tool{}).Where("id = ?", id).Update("enabled", enabled)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
 	}
-	result := s.Repo.DB.WithContext(ctx).Model(entity).Where("id = ?", id).Update("enabled", enabled)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	defer s.Health.Notify()
+	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var server model.Server
+		if err := tx.First(&server, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if server.Enabled == enabled {
+			return nil
+		}
+		server.Enabled = enabled
+		server.HealthGeneration++
+		if err := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"enabled": enabled, "health_generation": server.HealthGeneration}).Error; err != nil {
+			return err
+		}
+		kind := "monitor_paused"
+		if enabled {
+			kind = "monitor_resumed"
+		}
+		return repo.ResetServerHealth(tx, &server, kind)
+	})
 }
 
 func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {

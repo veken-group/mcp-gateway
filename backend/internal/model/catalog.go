@@ -9,17 +9,22 @@ import (
 // Catalog views expose queryable, credential-free rows to the native admin table.
 type ServerRow struct {
 	infraModel.BaseModel
-	Name            string     `json:"name"`
-	Namespace       string     `json:"namespace"`
-	URL             string     `json:"url"`
-	Description     string     `json:"description"`
-	Enabled         bool       `json:"enabled"`
-	Status          string     `json:"status"`
-	ProtocolVersion string     `json:"protocolVersion"`
-	LastError       string     `json:"lastError"`
-	LastSyncedAt    *time.Time `json:"lastSyncedAt"`
-	ToolCount       int        `json:"toolCount"`
-	HasHeaders      bool       `json:"hasHeaders"`
+	Name                string     `json:"name"`
+	Namespace           string     `json:"namespace"`
+	URL                 string     `json:"url"`
+	Description         string     `json:"description"`
+	Enabled             bool       `json:"enabled"`
+	HealthCheckEnabled  bool       `json:"healthCheckEnabled"`
+	HealthCheckMethod   string     `json:"healthCheckMethod"`
+	HealthStatus        string     `json:"healthStatus"`
+	HealthDisplayReason string     `json:"healthDisplayReason"`
+	LastHealthCheckedAt *time.Time `json:"lastHealthCheckedAt"`
+	Status              string     `json:"status"`
+	ProtocolVersion     string     `json:"protocolVersion"`
+	LastError           string     `json:"lastError"`
+	LastSyncedAt        *time.Time `json:"lastSyncedAt"`
+	ToolCount           int        `json:"toolCount"`
+	HasHeaders          bool       `json:"hasHeaders"`
 }
 
 func (ServerRow) TableName() string { return "server_catalog" }

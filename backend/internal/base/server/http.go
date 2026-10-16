@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,16 +17,19 @@ import (
 	infraHandler "github.com/ronannnn/infra/handler"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/router"
+	"github.com/veken/veken-mcp-gateway/internal/service"
 	"go.uber.org/zap"
 )
 
 type HttpServer struct {
 	infraHandler.BaseHttpServer
 	apiV1Router *router.ApiV1Router
+	toolSync    *service.ToolSyncScheduler
+	health      *service.Health
 }
 
-func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router) *HttpServer {
-	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router}
+func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health) *HttpServer {
+	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health}
 	hs.HttpServerRunner.HttpServerBaseRunner = hs
 	return hs
 }
@@ -51,6 +55,18 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 		hs.LogRegisteredRoutes(routes, hs.Log)
 	}
 	server := &http.Server{Handler: routes, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
+	// Stop and join background work before Wire closes the database and logger.
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		var workers sync.WaitGroup
+		workers.Add(2)
+		go func() { defer workers.Done(); hs.toolSync.Run(workerCtx) }()
+		go func() { defer workers.Done(); hs.health.Run(workerCtx) }()
+		workers.Wait()
+	}()
+	defer func() { stopWorker(); <-workerDone }()
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
 	hs.Log.Infow("MCP Gateway ready", "address", listener.Addr().String(), "protocolVersion", model.ProtocolVersion, "startup", time.Since(startTime))

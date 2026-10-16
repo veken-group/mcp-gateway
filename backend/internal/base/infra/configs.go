@@ -31,10 +31,12 @@ type WebCfg struct {
 }
 
 type Cfg struct {
-	Sys cfg.Sys `mapstructure:"sys"`
-	Log log.Cfg `mapstructure:"log"`
-	Db  DbCfg   `mapstructure:"db"`
-	Web WebCfg  `mapstructure:"web"`
+	Sys         cfg.Sys        `mapstructure:"sys"`
+	Log         log.Cfg        `mapstructure:"log"`
+	Db          DbCfg          `mapstructure:"db"`
+	Web         WebCfg         `mapstructure:"web"`
+	ToolSync    ToolSyncCfg    `mapstructure:"tool-sync"`
+	HealthCheck HealthCheckCfg `mapstructure:"health-check"`
 }
 
 func configFilepath() string {
@@ -58,9 +60,11 @@ func fileExists(name string) bool {
 
 func NewCfg(filename string) (*Cfg, error) {
 	config := &Cfg{
-		Sys: cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
-		Log: log.Cfg{Level: "info", LogInConsole: true},
-		Db:  DbCfg{Path: ".data/gateway.db"},
+		Sys:         cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
+		Log:         log.Cfg{Level: "info", LogInConsole: true},
+		Db:          DbCfg{Path: ".data/gateway.db"},
+		ToolSync:    defaultToolSyncCfg(),
+		HealthCheck: defaultHealthCheckCfg(),
 	}
 	// Read once at startup. Mutating injected DB/server settings during a file
 	// watcher callback would not reconfigure those resources and would race.
@@ -96,6 +100,10 @@ func NewCfg(filename string) (*Cfg, error) {
 	if strings.TrimSpace(config.Db.Path) == "" {
 		return nil, fmt.Errorf("db.path must not be empty")
 	}
+	if err := config.validateJobs(); err != nil {
+		return nil, err
+	}
+
 	return config, nil
 }
 
@@ -106,3 +114,7 @@ func ProvideSysCfg(c *Cfg) *cfg.Sys { return &c.Sys }
 func ProvideLogCfg(c *Cfg) *log.Cfg { return &c.Log }
 func ProvideDbCfg(c *Cfg) *DbCfg    { return &c.Db }
 func ProvideWebCfg(c *Cfg) *WebCfg  { return &c.Web }
+
+func ProvideToolSyncCfg(c *Cfg) *ToolSyncCfg { return &c.ToolSync }
+
+func ProvideHealthCheckCfg(c *Cfg) *HealthCheckCfg { return &c.HealthCheck }

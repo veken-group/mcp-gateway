@@ -8,6 +8,7 @@ import (
 
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"gorm.io/gorm"
 )
 
@@ -38,7 +39,17 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 
 	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	sequence := s.Health.NextSequence()
+	discoveryStarted := time.Now()
 	tools, version, err := mcpclient.DiscoverTools(syncCtx, server)
+	healthErr := err
+	var directoryErr *mcpclient.DirectoryError
+	if errors.As(err, &directoryErr) {
+		healthErr = nil
+	}
+	if observeErr := s.Health.Observe(ctx, server, sequence, "sync", "list_tools", version, discoveryStarted, healthErr); observeErr != nil && !errors.Is(observeErr, repo.ErrHealthSuperseded) && ctx.Err() == nil {
+		s.Health.log.Errorw("sync health observation could not be saved", "serverId", server.Id)
+	}
 	if err == nil {
 		err = s.Repo.DB.WithContext(syncCtx).Transaction(func(tx *gorm.DB) error {
 			old := []model.Tool{}

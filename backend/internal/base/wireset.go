@@ -13,6 +13,8 @@ var WireSet = wire.NewSet(
 	infra.ProvideLogCfg,
 	infra.ProvideDbCfg,
 	infra.ProvideWebCfg,
+	infra.ProvideToolSyncCfg,
+	infra.ProvideHealthCheckCfg,
 	infra.ProvideLog,
 	db.ProvideService,
 	server.NewHttpServer,

@@ -17,3 +17,27 @@ path = ".data/gateway.db"
 [web]
 # Development uses Nuxt; set this to the generated frontend for deployment.
 static-dir = ""
+
+[tool-sync]
+# Interval scheduling is independent of Docker TZ. No startup catch-up.
+enabled = true
+interval = "6h"
+max-attempts = 3
+retry-delay = "1m"
+
+[health-check]
+enabled = true
+healthy-interval = "3h"
+retry-initial = "15s"
+retry-max = "5m"
+recovery-interval = "15s"
+configuration-error-interval = "5m"
+timeout = "8s"
+failure-threshold = 3
+recovery-threshold = 2
+max-concurrency = 4
+startup-spread = "30s"
+jitter-ratio = 0.0
+stale-grace = "30s"
+manual-cooldown = "5s"
+event-retention-days = 30

@@ -2,18 +2,23 @@ package repo
 
 import (
 	"context"
+	"crypto/rand"
 	infraRepo "github.com/ronannnn/infra/repo"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
+	"time"
 )
 
 type Gateway struct {
-	DB      *gorm.DB
-	Servers infraRepo.DefaultCrudRepo[model.Server]
+	DB          *gorm.DB
+	HealthCfg   *infra.HealthCheckCfg
+	HealthRunId string
+	Servers     infraRepo.DefaultCrudRepo[model.Server]
 }
 
-func NewGateway(database *gorm.DB) *Gateway {
-	return &Gateway{DB: database, Servers: infraRepo.NewDefaultCrudRepo[model.Server](infraRepo.RepoParams{})}
+func NewGateway(database *gorm.DB, healthCfg *infra.HealthCheckCfg) *Gateway {
+	return &Gateway{DB: database, HealthCfg: healthCfg, HealthRunId: rand.Text(), Servers: infraRepo.NewDefaultCrudRepo[model.Server](infraRepo.RepoParams{})}
 }
 
 func (r *Gateway) Server(ctx context.Context, id uint) (*model.Server, error) {
@@ -67,6 +72,26 @@ func (r *Gateway) populateServerViews(ctx context.Context, servers []model.Serve
 		headers := servers[i].Headers
 		servers[i].HasHeaders = headers != "" && headers != "{}" && headers != "null"
 	}
+	var summaries []struct {
+		Id                  uint
+		HealthStatus        string
+		HealthDisplayReason string
+		LastHealthCheckedAt *time.Time
+	}
+	fields, args := r.healthSummarySQL(time.Now().UTC())
+	if err := r.DB.WithContext(ctx).Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Select("s.id,"+fields, args...).Where("s.id IN ?", ids).Scan(&summaries).Error; err != nil {
+		return err
+	}
+	byID := make(map[uint]int, len(servers))
+	for i := range servers {
+		byID[servers[i].Id] = i
+	}
+	for _, v := range summaries {
+		i := byID[v.Id]
+		servers[i].HealthStatus = v.HealthStatus
+		servers[i].HealthDisplayReason = v.HealthDisplayReason
+		servers[i].LastHealthCheckedAt = v.LastHealthCheckedAt
+	}
 	return nil
 }
 
@@ -78,4 +103,10 @@ func (r *Gateway) Tools(ctx context.Context, active bool) ([]model.Tool, error) 
 	}
 	err := q.Order("gateway_name asc").Find(&tools).Error
 	return tools, err
+}
+
+func (r *Gateway) EnabledServerIDs(ctx context.Context) ([]uint, error) {
+	ids := []uint{}
+	err := r.DB.WithContext(ctx).Model(&model.Server{}).Where("enabled = ?", true).Order("id ASC").Pluck("id", &ids).Error
+	return ids, err
 }

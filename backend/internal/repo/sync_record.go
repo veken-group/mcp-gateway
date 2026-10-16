@@ -8,10 +8,11 @@ import (
 	"github.com/ronannnn/infra/model/response"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (r *Gateway) StartSyncRecord(ctx context.Context, record *model.ToolSyncRecord) (bool, error) {
-	result := r.DB.WithContext(ctx).Create(record)
+	result := r.DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "schedule_key"}}, DoNothing: true}).Create(record)
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -23,6 +24,6 @@ func (r *Gateway) RecoverSyncRecords(ctx context.Context) error {
 }
 func (r *Gateway) SyncRecordPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ToolSyncRecord], error) {
 	return catalogPage[model.ToolSyncRecord](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&model.ToolSyncRecord{}).Select("id,server_id,server_name,namespace,trigger,attempt,status,started_at,finished_at,duration_ms,tools_before,tools_after,added,updated,removed,error_message")
+		return tx.Model(&model.ToolSyncRecord{}).Select("id,server_id,server_name,namespace,trigger,scheduled_day,attempt,status,started_at,finished_at,duration_ms,tools_before,tools_after,added,updated,removed,error_message")
 	})
 }
