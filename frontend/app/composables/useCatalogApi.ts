@@ -1,7 +1,10 @@
-import type { MCPServer, MCPTool } from "~/types/gateway";
+import type { MCPServer, MCPTool, ServerHealth } from "~/types/gateway";
 
 export const useServersApi = () => ({
   ...useApi<MCPServer>("/servers"),
+  health: (id: number) => useGetFetch<ServerHealth>(`/servers/${id}/health`),
+  checkHealth: (id: number) =>
+    usePostFetch<ServerHealth>(`/servers/${id}/health-check`, {}),
   sync: (id: number) => usePostFetch<MCPServer>(`/servers/${id}/sync`, {}),
   test: (body: Record<string, unknown>) =>
     usePostFetch<{ toolCount: number; protocolVersion: string }>(

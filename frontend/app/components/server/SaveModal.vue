@@ -8,7 +8,16 @@ const props = defineProps<{ model: Partial<MCPServer> }>();
 const emit = defineEmits<{ close: [boolean] }>();
 const { oldValues, newValues } = useFormValues(
   toRef(() => props.model),
-  { id: 0, name: "", namespace: "", url: "", description: "", enabled: true },
+  {
+    id: 0,
+    name: "",
+    namespace: "",
+    url: "",
+    description: "",
+    enabled: true,
+    healthCheckEnabled: true,
+    healthCheckMethod: "auto",
+  },
 );
 const template = useTemplateRef("template");
 const headersText = ref("");
@@ -59,6 +68,26 @@ const fields = computed<VFormFieldProps[]>(() => [
     colSpan: "24",
     zodType: z.boolean(),
   },
+  {
+    name: "healthCheckEnabled",
+    label: "启用健康监测",
+    type: "button-switch",
+    colSpan: "12",
+    zodType: z.boolean(),
+    help: "默认每 3 小时检查，不执行业务工具。",
+  },
+  {
+    name: "healthCheckMethod",
+    label: "健康检查方式",
+    type: "select",
+    colSpan: "12",
+    zodType: z.enum(["auto", "ping", "list_tools"]),
+    items: [
+      { label: "自动（优先 Ping）", value: "auto" },
+      { label: "Ping", value: "ping" },
+      { label: "读取工具目录", value: "list_tools" },
+    ],
+  },
 ]);
 function payload() {
   const value = newValues.value;
@@ -69,6 +98,8 @@ function payload() {
     url: value.url,
     description: value.description || "",
     enabled: value.enabled,
+    healthCheckEnabled: value.healthCheckEnabled,
+    healthCheckMethod: value.healthCheckMethod,
   };
   if (value.id) command.version = props.model.version;
   if (clearHeaders.value) command.headers = {};

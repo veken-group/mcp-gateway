@@ -8,6 +8,11 @@ export interface MCPServer {
   url: string;
   description: string;
   enabled: boolean;
+  healthCheckEnabled: boolean;
+  healthCheckMethod: "auto" | "ping" | "list_tools";
+  healthStatus: HealthStatus;
+  healthDisplayReason: string;
+  lastHealthCheckedAt: string | null;
   status: "pending" | "healthy" | "error";
   lastError: string;
   lastSyncedAt: string | null;
@@ -50,4 +55,43 @@ export interface ToolSyncRecord {
   updated: number;
   removed: number;
   errorMessage: string;
+}
+
+export type HealthStatus = "unknown" | "healthy" | "degraded" | "unhealthy";
+export interface ServerHealth {
+  healthyIntervalSeconds: number;
+  syncIntervalSeconds: number;
+  serverId: number;
+  observedHealthStatus: HealthStatus;
+  healthStatus: HealthStatus;
+  healthDisplayReason: string;
+  lastCheckedAt: string | null;
+  lastHealthyAt: string | null;
+  durationMs: number;
+  method: string;
+  protocolVersion: string;
+  consecutiveFailures: number;
+  recoverySuccesses: number;
+  recoveryThreshold: number;
+  nextCheckAt: string | null;
+  freshUntil: string | null;
+  errorCategory: string;
+  errorMessage: string;
+  checkOutcome?: "success" | "failure";
+  shared: boolean;
+}
+export interface HealthEvent {
+  id: number;
+  serverId: number;
+  serverName: string;
+  namespace: string;
+  eventType: string;
+  source: string;
+  fromStatus: string;
+  toStatus: string;
+  occurredAt: string;
+  durationMs: number;
+  errorCategory: string;
+  errorMessage: string;
+  outageDurationMs: number | null;
 }

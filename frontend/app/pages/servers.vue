@@ -5,11 +5,13 @@ import {
   UBadge,
   UButton,
   UTooltip,
+  HealthBadge,
 } from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
+import { useServerActions } from "~/composables/server/useServerActions";
 
-const toast = useToast();
+const actions = useServerActions();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ServerSaveModal);
 const api = useServersApi();
@@ -94,6 +96,34 @@ const columns: VColumn<MCPServer>[] = [
       ),
   },
   {
+    accessorKey: "healthStatus",
+    header: "健康状态",
+    filterOption: {
+      type: "select",
+      multiple: true,
+      items: [
+        { label: "未检查 / 待复查", value: "unknown" },
+        { label: "健康", value: "healthy" },
+        { label: "检查异常", value: "degraded" },
+        { label: "不可用 / 恢复确认中", value: "unhealthy" },
+      ],
+    },
+    cell: ({ row }) =>
+      h(HealthBadge, {
+        status: row.original.healthStatus,
+        reason: row.original.healthDisplayReason,
+        checkedAt: row.original.lastHealthCheckedAt,
+      }),
+  },
+  {
+    accessorKey: "lastHealthCheckedAt",
+    header: "最近健康检查",
+    initHide: true,
+    sortOption: true,
+    filterOption: { type: "date-picker" },
+    cell: ({ row }) => formatBeijingTime(row.original.lastHealthCheckedAt),
+  },
+  {
     accessorKey: "protocolVersion",
     header: "上游协议",
     filterOption: { type: "input" },
@@ -142,20 +172,17 @@ const columns: VColumn<MCPServer>[] = [
         : "—",
   },
 ];
-async function sync(row: MCPServer) {
-  const { data } = await api.sync(row.id);
-  if (data.value.error) return;
-  const server = data.value.data;
-  toast.add({
-    title: server.status === "error" ? "同步失败" : "工具同步完成",
-    description:
-      server.status === "error"
-        ? server.lastError
-        : `已同步 ${server.toolCount} 个工具`,
-    color: server.status === "error" ? "error" : "success",
-  });
+async function invalidate(row: MCPServer) {
   toolRevisions[row.id] = (toolRevisions[row.id] || 0) + 1;
   await table.value?.refresh();
+}
+async function sync(row: MCPServer) {
+  await actions.syncTools(row.id);
+  await invalidate(row);
+}
+async function checkHealth(row: MCPServer) {
+  await actions.checkHealth(row.id);
+  await invalidate(row);
 }
 async function toggle(row: MCPServer) {
   const { data } = await api.setEnabled(row.id, !row.enabled);
@@ -174,7 +201,11 @@ async function toggle(row: MCPServer) {
     expandable
     :expand-v-node="
       (row: MCPServer) =>
-        h(ServerDetails, { server: row, revision: toolRevisions[row.id] || 0 })
+        h(ServerDetails, {
+          server: row,
+          revision: toolRevisions[row.id] || 0,
+          onChanged: () => table?.refresh(),
+        })
     "
     :disable-row-copy="true"
     :disable-row-diff="true"
@@ -184,6 +215,11 @@ async function toggle(row: MCPServer) {
       { field: 'createdAt', label: '创建时间', defaultOpr: 'desc' },
     ]"
     :extra-row-actions="[
+      {
+        label: '检查健康',
+        icon: 'i-lucide-heart-pulse',
+        asyncFn: withRowErrorToast(checkHealth),
+      },
       {
         label: '同步工具',
         icon: 'i-lucide-refresh-cw',
