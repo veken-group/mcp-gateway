@@ -30,7 +30,7 @@ pnpm dev
 
 后台的「接入指南」会展示当前访问地址对应的配置和请求示例。
 
-前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」和「接入指南」，分别位于 `/servers`、`/connect`。工具列表放入 Server 行展开区，使用紧凑列表展示描述、网关工具名、定义与启停开关；按服务加载，每次最多 20 条，工具较多时可继续加载；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「同步记录」和「接入指南」，分别位于 `/servers`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、同步记录页签；Tools 和同步记录使用分页表格，支持刷新与查询，首次访问才加载。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
 
 ## 同步记录
 

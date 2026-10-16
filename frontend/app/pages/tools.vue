@@ -67,6 +67,7 @@ const columns: VColumn<MCPTool>[] = [
     header: "可用状态",
     filterOption: {
       type: "select",
+      multiple: true,
       items: [
         { label: "可用", value: true },
         { label: "不可用", value: false },
@@ -87,6 +88,7 @@ const columns: VColumn<MCPTool>[] = [
     header: "工具开关",
     filterOption: {
       type: "select",
+      multiple: true,
       items: [
         { label: "启用", value: true },
         { label: "停用", value: false },

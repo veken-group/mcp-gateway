@@ -32,3 +32,22 @@ export interface MCPTool {
     outputSchema?: Record<string, unknown>;
   };
 }
+
+export interface ToolSyncRecord {
+  id: number;
+  serverId: number;
+  serverName: string;
+  namespace: string;
+  trigger: string;
+  attempt: number;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number;
+  toolsBefore: number;
+  toolsAfter: number;
+  added: number;
+  updated: number;
+  removed: number;
+  errorMessage: string;
+}

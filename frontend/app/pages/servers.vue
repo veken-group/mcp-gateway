@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   ServerSaveModal,
-  ServerTools,
+  ServerDetails,
   UBadge,
   UButton,
   UTooltip,
@@ -9,6 +9,7 @@ import {
 import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
 
+const toast = useToast();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ServerSaveModal);
 const api = useServersApi();
@@ -37,7 +38,7 @@ const columns: VColumn<MCPServer>[] = [
         label: `${row.original.toolCount} 个工具`,
         variant: "link",
         class: "p-0",
-        "aria-label": `${row.getIsExpanded() ? "收起" : "展开"} ${row.original.name} 的工具`,
+        "aria-label": `${row.getIsExpanded() ? "收起" : "展开"} ${row.original.name} 的详情`,
         onClick: () => row.toggleExpanded(),
       }),
   },
@@ -46,6 +47,7 @@ const columns: VColumn<MCPServer>[] = [
     header: "启用状态",
     filterOption: {
       type: "select",
+      multiple: true,
       items: [
         { label: "启用", value: true },
         { label: "停用", value: false },
@@ -66,6 +68,7 @@ const columns: VColumn<MCPServer>[] = [
     header: "同步状态",
     filterOption: {
       type: "select",
+      multiple: true,
       items: [
         { label: "已同步", value: "healthy" },
         { label: "同步失败", value: "error" },
@@ -101,12 +104,7 @@ const columns: VColumn<MCPServer>[] = [
     header: "最近同步",
     sortOption: true,
     filterOption: { type: "date-picker" },
-    cell: ({ row }) =>
-      row.original.lastSyncedAt
-        ? new Date(row.original.lastSyncedAt).toLocaleString("zh-CN", {
-            hour12: false,
-          })
-        : "尚未同步",
+    cell: ({ row }) => formatBeijingTime(row.original.lastSyncedAt, "尚未同步"),
   },
   {
     accessorKey: "description",
@@ -120,6 +118,7 @@ const columns: VColumn<MCPServer>[] = [
     initHide: true,
     filterOption: {
       type: "select",
+      multiple: true,
       items: [
         { label: "已配置", value: true },
         { label: "未配置", value: false },
@@ -147,7 +146,7 @@ async function sync(row: MCPServer) {
   const { data } = await api.sync(row.id);
   if (data.value.error) return;
   const server = data.value.data;
-  useToast().add({
+  toast.add({
     title: server.status === "error" ? "同步失败" : "工具同步完成",
     description:
       server.status === "error"
@@ -167,6 +166,7 @@ async function toggle(row: MCPServer) {
 <template>
   <ProTablePage
     ref="table"
+    class="mcp-server-page"
     name="mcp-servers"
     cn-name="MCP Server"
     :use-api-group="useServersApi"
@@ -174,7 +174,7 @@ async function toggle(row: MCPServer) {
     expandable
     :expand-v-node="
       (row: MCPServer) =>
-        h(ServerTools, { server: row, revision: toolRevisions[row.id] || 0 })
+        h(ServerDetails, { server: row, revision: toolRevisions[row.id] || 0 })
     "
     :disable-row-copy="true"
     :disable-row-diff="true"
@@ -200,3 +200,18 @@ async function toggle(row: MCPServer) {
     "
   />
 </template>
+
+<style scoped>
+/* Size the expansion against the visible table viewport, including during horizontal scroll. */
+.mcp-server-page :deep([id^="v-table-portal-"]) {
+  container-type: inline-size;
+}
+.mcp-server-page :deep(td:has(> .sticky > [role="expand-row"])) {
+  padding: 0;
+}
+.mcp-server-page :deep(.sticky:has(> [role="expand-row"])) {
+  inset-inline: 0;
+  width: 100cqw !important;
+  padding: 16px;
+}
+</style>

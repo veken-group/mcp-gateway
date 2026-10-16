@@ -3,6 +3,7 @@ import * as z from "zod";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
 
+const toast = useToast();
 const props = defineProps<{ model: Partial<MCPServer> }>();
 const emit = defineEmits<{ close: [boolean] }>();
 const { oldValues, newValues } = useFormValues(
@@ -122,7 +123,7 @@ async function submit() {
       return false;
     }
     const server = data.value.data;
-    useToast().add({
+    toast.add({
       title:
         server.status === "error"
           ? "服务已保存，同步未成功"
