@@ -30,13 +30,39 @@ pnpm dev
 
 后台的「接入指南」会展示当前访问地址对应的配置和请求示例。
 
-前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「同步记录」和「接入指南」，分别位于 `/servers`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、同步记录页签；Tools 和同步记录使用分页表格，支持刷新与查询，首次访问才加载。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「同步记录」和「接入指南」，分别位于 `/servers`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、健康和同步记录页签；Tools、健康事件和同步记录使用分页表格，支持刷新与查询，首次访问才加载。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
 
 ## 同步记录
 
 `mcp_tool_sync_records` 保存每次同步的服务 ID/名称/命名空间快照、触发来源、尝试次数、执行状态、开始/结束 UTC 时间、耗时、同步前后工具数、增改删数量和错误信息。状态包括执行中、成功、失败、已取消和已中断；管理后台按北京时间展示。删除 Server 后仍保留历史，记录默认长期保存。
 
 工具目录、服务状态和成功记录在同一事务提交。失败保留上次成功目录、同步时间和工具启停设置，同时写失败记录；退出取消不会误报为上游失败。下次启动将残留的执行中记录标为已中断。工具定义未变化时跳过更新，保留工具更新时间。
+
+## 后台工具同步与健康检查
+
+工具目录默认每 **6 小时**自动同步一次，首次在后端启动 6 小时后执行；保留注册、编辑和手动同步入口，不补跑停机期间的任务。同步按轮次保存执行记录，失败项最多尝试 3 次；每次失败保留最后成功目录。
+
+健康监测默认正常时每 **3 小时**检查一次，启动时打散首次探测，异常后短期退避复查，连续失败 3 次确认不可用、连续成功 2 次确认恢复。只做 MCP 协议检查，不执行任何业务工具。自动模式优先 Ping，只有明确不支持该方法时才读取目录第一页，并缓存当前配置的降级方式。
+
+```toml
+[tool-sync]
+enabled = true
+interval = "6h"
+max-attempts = 3
+retry-delay = "1m"
+
+[health-check]
+enabled = true
+healthy-interval = "3h"
+```
+
+完整配置见 `backend/configs/config.example.toml`，修改后重启后端生效。原 `tool-sync.daily-at` 需替换为 `interval`；两项调度使用时长，不依赖 Docker 的 UTC 时区。
+
+同步与健康分别记录状态：上游目录读取成功可复用为健康成功观测，不额外发 Ping；工具 Schema 校验或数据库保存失败不会误判为上游故障。同步观测不顺延独立健康检查计划。
+
+Server 管理提供独立健康状态、按需加载的健康页签、手动检查及健康事件查询。刷新读取数据库，检查健康才访问上游。健康快照不修改 Server 编辑版本；配置代次和观测序号阻止旧结果覆盖新配置。重启或结果过期时不把历史成功当作当前健康。健康事件默认保存 30 天，删除 Server 后仍保留事件快照。
+
+健康异常不隐藏工具，不改变人工启停，也不自动重放业务操作。进程退出会取消并等待后台任务，再释放数据库。当前只支持一个网关进程管理同一 SQLite 数据库。
 
 ## 管理表格 API
 
@@ -53,6 +79,8 @@ pnpm dev
 | `PUT /api/v1/tools/{id}/enabled`                    | 工具启停，body 为 `{enabled: true}`   |
 
 同步记录通过 `POST /api/v1/sync-records/countlist`、`/list`、`/count` 查询，支持按 `serverId`、触发来源、状态和开始时间筛选。
+
+健康快照通过 `GET /api/v1/servers/{id}/health` 查询，`POST /api/v1/servers/{id}/health-check` 发起或共享手动检查。健康事件通过 `POST /api/v1/health-events/countlist`、`/list`、`/count` 查询。手动检查返回 HTTP 200 时仍需读取 `data.checkOutcome` 判断上游检查是否成功。
 
 查询使用 go-infra `Query`：`pagination`、`whereQuery` 和 `orderQuery`。分页从 1 开始、每页最多 500 条；`pageNum: 0, pageSize: 0` 用于全量导出。列表返回 `{list,total,pageNum,pageSize}`，count 返回数量。允许嵌套条件组与公开目录字段，禁止查询凭证、任意 SQL 或自定义字段；列表只返回凭证是否已配置。
 
@@ -121,16 +149,19 @@ backend/
   internal/base/    配置 Provider、日志、数据库、HTTP Server
   internal/model/   infra Base 实体与请求 DTO
   internal/repo/    GORM / SQLite，组合 infra 泛型 Repo
-  internal/service/ 注册、工具同步、命名空间、调用路由
+  internal/service/ 注册、同步、健康调度与状态观测、调用路由
   internal/handler/ 管理 API 与 MCP HTTP 接入
   internal/router/  Chi 路由
 frontend/
   app/layouts/      ProLayoutDefault 原生布局（无认证环境页脚）
   app/constants/    静态菜单定义
   app/plugins/      菜单初始化
-  app/components/   v-nuxt-ui 原生保存弹窗与工具定义
+  app/components/server/  Server 详情、页签表格与保存弹窗
+  app/components/health/  健康状态徽标
+  app/components/tool/    工具定义弹窗
   app/pages/        MCP Server、工具目录兼容页、接入指南
-  app/composables/  管理 API 调用
+  app/composables/         管理 API 与表格列定义
+  app/composables/server/  行菜单和详情页共享的检查、同步操作
 scripts/dev.mjs     本地进程启动与退出
 ```
 
@@ -144,4 +175,4 @@ scripts/dev.mjs     本地进程启动与退出
 
 使用发布版 `v-nuxt-ui 0.3.33`，直接复用其 footer 插槽、`toolbarPortal` / `toolbarVisible` 和模态查询按钮修复，不再使用本地路径依赖或补丁。`pnpm-workspace.yaml` 补充该版本运行时导入但尚未声明的 Vue Flow 依赖。
 
-管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
+功能模块设计见 [文档目录](docs/README.md)，包括健康检测与恢复、Toolsets / Virtual MCP 和工具调用记录。管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
