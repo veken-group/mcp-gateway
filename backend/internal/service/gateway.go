@@ -20,6 +20,12 @@ import (
 	"time"
 )
 
+var (
+	namespacePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+	toolNamePattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
 var ErrNotFound = errors.New("记录不存在")
 var ErrConflict = errors.New("命名空间已被使用")
 
@@ -32,7 +38,14 @@ type Gateway struct {
 	mu   sync.Mutex
 }
 
-func New(r *repo.Gateway) *Gateway { return &Gateway{Repo: r} }
+func New(r *repo.Gateway) (*Gateway, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.RecoverSyncRecords(ctx); err != nil {
+		return nil, err
+	}
+	return &Gateway{Repo: r}, nil
+}
 
 func validateInput(in *model.ServerInput) error {
 	in.Name = strings.TrimSpace(in.Name)
@@ -41,7 +54,7 @@ func validateInput(in *model.ServerInput) error {
 	if in.Name == "" || len(in.Name) > 100 {
 		return ValidationError{"名称必填，且不能超过 100 字节"}
 	}
-	if !regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`).MatchString(in.Namespace) {
+	if !namespacePattern.MatchString(in.Namespace) {
 		return ValidationError{"命名空间需以小写字母开头，仅含小写字母、数字和短横线，最多 32 位"}
 	}
 	u, err := url.Parse(in.URL)
@@ -53,7 +66,7 @@ func validateInput(in *model.ServerInput) error {
 	}
 	if in.Headers != nil {
 		for k, v := range *in.Headers {
-			if !regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$").MatchString(k) || strings.ContainsAny(v, "\r\n") {
+			if !headerNamePattern.MatchString(k) || strings.ContainsAny(v, "\r\n") {
 				return ValidationError{"请求头名称或内容无效"}
 			}
 			lower := strings.ToLower(k)
@@ -137,8 +150,12 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 			return nil, err
 		}
 	}
+	trigger := "create"
+	if id != 0 {
+		trigger = "update"
+	}
 	// A failed initial sync is a saved registration, with an actionable failed status.
-	if err := s.syncLocked(ctx, server); err != nil {
+	if err := s.syncLocked(ctx, server, &model.ToolSyncRecord{Trigger: trigger}); err != nil {
 		return nil, err
 	}
 	return s.getView(ctx, server.Id)
@@ -154,6 +171,9 @@ func (s *Gateway) getView(ctx context.Context, id uint) (*model.Server, error) {
 func (s *Gateway) Sync(ctx context.Context, id uint) (*model.Server, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	server, err := s.Repo.Server(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
@@ -161,66 +181,16 @@ func (s *Gateway) Sync(ctx context.Context, id uint) (*model.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.syncLocked(ctx, server); err != nil {
+	if err := s.syncLocked(ctx, server, &model.ToolSyncRecord{Trigger: "manual"}); err != nil {
 		return nil, err
 	}
 	return s.getView(ctx, id)
 }
-func (s *Gateway) syncLocked(ctx context.Context, server *model.Server) error {
-	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	tools, version, err := mcpclient.DiscoverTools(syncCtx, server)
-	if err == nil {
-		err = s.Repo.DB.WithContext(syncCtx).Transaction(func(tx *gorm.DB) error {
-			old := []model.Tool{}
-			if err := tx.Where("server_id = ?", server.Id).Find(&old).Error; err != nil {
-				return err
-			}
-			byName := map[string]model.Tool{}
-			for _, t := range old {
-				byName[t.Name] = t
-			}
-			keep := []string{}
-			for _, t := range tools {
-				b, e := json.Marshal(t)
-				if e != nil {
-					return e
-				}
-				keep = append(keep, t.Name)
-				if prev, ok := byName[t.Name]; ok {
-					if e = tx.Model(&model.Tool{}).Where("id = ?", prev.Id).Update("definition", string(b)).Error; e != nil {
-						return e
-					}
-				} else {
-					row := model.Tool{ServerId: server.Id, Name: t.Name, GatewayName: GatewayName(*server.Namespace, t.Name), Definition: string(b), Enabled: true}
-					if e = tx.Create(&row).Error; e != nil {
-						return e
-					}
-				}
-			}
-			q := tx.Unscoped().Where("server_id = ?", server.Id)
-			if len(keep) > 0 {
-				q = q.Where("name NOT IN ?", keep)
-			}
-			if e := q.Delete(&model.Tool{}).Error; e != nil {
-				return e
-			}
-			now := time.Now().UTC()
-			return tx.Model(&model.Server{}).Where("id = ?", server.Id).Updates(map[string]any{"status": "healthy", "last_error": "", "last_synced_at": now, "protocol_version": version}).Error
-		})
-	}
-	if err != nil {
-		// Persist a failure even when the caller cancelled; never overwrite the last good catalog.
-		failureCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		return s.Repo.DB.WithContext(failureCtx).Model(&model.Server{}).Where("id = ?", server.Id).Updates(map[string]any{"status": "error", "last_error": err.Error()}).Error
-	}
-	return nil
-}
+
 func GatewayName(namespace, name string) string {
 	// Plain names remain readable; other names use an injective UTF-8 hex encoding.
 	encoded := name
-	if !regexp.MustCompile(`^[A-Za-z0-9_.-]+$`).MatchString(name) || strings.HasPrefix(name, "u_") || strings.HasPrefix(name, "h_") {
+	if !toolNamePattern.MatchString(name) || strings.HasPrefix(name, "u_") || strings.HasPrefix(name, "h_") {
 		encoded = "u_" + hex.EncodeToString([]byte(name))
 	}
 	result := namespace + "__" + encoded

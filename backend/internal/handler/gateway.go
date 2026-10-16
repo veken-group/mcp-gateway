@@ -133,6 +133,19 @@ func (h *Gateway) Catalog(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasSuffix(r.URL.Path, "/count") {
 		mode = repo.CatalogCount
 	}
+	if strings.Contains(r.URL.Path, "/sync-records/") {
+		data, err := h.Service.Repo.SyncRecordPage(r.Context(), q, mode)
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if mode == repo.CatalogCount {
+			Write(w, 200, map[string]any{"data": data.Total})
+			return
+		}
+		Write(w, 200, map[string]any{"data": data})
+		return
+	}
 	if strings.Contains(r.URL.Path, "/servers/") {
 		data, err := h.Service.Repo.ServerPage(r.Context(), q, mode)
 		if err != nil {

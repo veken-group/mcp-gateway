@@ -32,6 +32,12 @@ pnpm dev
 
 前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」和「接入指南」，分别位于 `/servers`、`/connect`。工具列表放入 Server 行展开区，使用紧凑列表展示描述、网关工具名、定义与启停开关；按服务加载，每次最多 20 条，工具较多时可继续加载；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
 
+## 同步记录
+
+`mcp_tool_sync_records` 保存每次同步的服务 ID/名称/命名空间快照、触发来源、尝试次数、执行状态、开始/结束 UTC 时间、耗时、同步前后工具数、增改删数量和错误信息。状态包括执行中、成功、失败、已取消和已中断；管理后台按北京时间展示。删除 Server 后仍保留历史，记录默认长期保存。
+
+工具目录、服务状态和成功记录在同一事务提交。失败保留上次成功目录、同步时间和工具启停设置，同时写失败记录；退出取消不会误报为上游失败。下次启动将残留的执行中记录标为已中断。工具定义未变化时跳过更新，保留工具更新时间。
+
 ## 管理表格 API
 
 原生 `useApi` 调用下列接口，统一响应为 `{success, code, showType, data}`：
@@ -45,6 +51,8 @@ pnpm dev
 | `POST /api/v1/servers/batch-delete`                 | 事务批量删除，body 为 `{ids: [...]}`  |
 | `PUT /api/v1/servers/{id}/enabled`                  | 服务启停，body 为 `{enabled: true}`   |
 | `PUT /api/v1/tools/{id}/enabled`                    | 工具启停，body 为 `{enabled: true}`   |
+
+同步记录通过 `POST /api/v1/sync-records/countlist`、`/list`、`/count` 查询，支持按 `serverId`、触发来源、状态和开始时间筛选。
 
 查询使用 go-infra `Query`：`pagination`、`whereQuery` 和 `orderQuery`。分页从 1 开始、每页最多 500 条；`pageNum: 0, pageSize: 0` 用于全量导出。列表返回 `{list,total,pageNum,pageSize}`，count 返回数量。允许嵌套条件组与公开目录字段，禁止查询凭证、任意 SQL 或自定义字段；列表只返回凭证是否已配置。
 
