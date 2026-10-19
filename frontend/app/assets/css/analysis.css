@@ -1,0 +1,48 @@
+/* The dashboard panel supplies the outside border; sections share separators. */
+.analysis-sections > * + * {
+  border-top: 1px solid var(--ui-border);
+}
+.analysis-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.analysis-metric + .analysis-metric {
+  border-left: 1px solid var(--ui-border);
+}
+.analysis-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.analysis-chart-grid-wide {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.analysis-chart-grid > * + * {
+  border-left: 1px solid var(--ui-border);
+}
+@media (max-width: 639px) {
+  .analysis-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .analysis-metric:nth-child(3) {
+    border-left: 0;
+  }
+  .analysis-metric:nth-child(n + 3) {
+    border-top: 1px solid var(--ui-border);
+  }
+}
+@media (max-width: 899px) {
+  .analysis-chart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .analysis-chart-grid > * + * {
+    border-left: 0;
+    border-top: 1px solid var(--ui-border);
+  }
+}
+
+.analysis-table-section {
+  padding: 1.5rem;
+}
+.analysis-table-section > header {
+  margin-bottom: 1rem;
+}

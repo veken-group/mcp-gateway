@@ -1,30 +1,35 @@
 <script setup lang="ts">
-defineProps<{ title: string; description?: string; icon?: string }>();
+defineProps<{
+  title: string;
+  description?: string;
+  icon?: string;
+  flush?: boolean;
+}>();
 </script>
 
 <template>
   <UDashboardPanel
     :ui="{
       root: 'relative flex min-h-0 min-w-0 flex-1 flex-col',
-      body: 'gap-4 p-4 sm:p-6',
+      body: flush ? 'gap-0 sm:gap-0 p-0 sm:p-0' : 'gap-4 p-4 sm:p-6',
     }"
   >
     <template #header>
-      <UDashboardNavbar
-        :title="title"
-        :ui="{
-          root: 'h-(--ui-header-height) shrink-0',
-          title: 'text-sm font-bold',
-        }"
+      <div
+        data-slot="table-header"
+        class="flex h-(--ui-header-height) shrink-0 items-center gap-3 border-b border-default bg-default px-4"
       >
-        <template #leading
-          ><ProLayoutButtonCollapse /><UIcon
-            v-if="icon"
-            :name="icon"
-            class="size-5 text-primary"
-        /></template>
-        <template #right><slot name="actions" /></template>
-      </UDashboardNavbar>
+        <div class="flex min-w-0 items-center gap-2">
+          <ProLayoutButtonCollapse />
+          <UIcon v-if="icon" :name="icon" class="size-5 text-primary" />
+          <span class="truncate font-semibold text-highlighted">{{
+            title
+          }}</span>
+        </div>
+        <div class="ml-auto flex items-center gap-3">
+          <slot name="actions" />
+        </div>
+      </div>
     </template>
     <template #body>
       <p v-if="description" class="text-sm text-muted">{{ description }}</p>

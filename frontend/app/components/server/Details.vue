@@ -61,6 +61,7 @@ const items = [
   },
   { label: "健康", value: "health", slot: "health" },
   { label: "同步记录", value: "history", slot: "history" },
+  { label: "调用记录", value: "calls", slot: "calls" },
 ];
 </script>
 <template>
@@ -137,6 +138,14 @@ const items = [
           :revision="revision"
           :toolbar-target="`#${toolbarId}`"
           :active="visible && tab === 'history'"
+      /></template>
+      <template #calls
+        ><ToolCallRecords
+          v-if="visited.has('calls')"
+          :server-id="server.id"
+          :revision="revision"
+          :toolbar-target="`#${toolbarId}`"
+          :active="visible && tab === 'calls'"
       /></template>
     </UTabs>
   </div>

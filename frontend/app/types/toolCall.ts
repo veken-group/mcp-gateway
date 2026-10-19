@@ -1,0 +1,31 @@
+export interface ToolCall {
+  id: number;
+  callId: string;
+  serverId: number;
+  serverName: string;
+  namespace: string;
+  gatewayToolName: string;
+  upstreamToolName: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number;
+  connectDurationMs: number;
+  executeDurationMs: number;
+  status: string;
+  phase: string;
+  errorType: string;
+  errorSummary: string;
+  errorCode: number;
+  outcomeKnown: boolean;
+  traceId: string;
+  spanId: string;
+  parentSpanId: string;
+  traceSampled: boolean;
+  userAgent: string;
+  arguments: string;
+  result: string;
+  argumentsCaptured: boolean;
+  resultCaptured: boolean;
+  argumentsTruncated: boolean;
+  resultTruncated: boolean;
+}

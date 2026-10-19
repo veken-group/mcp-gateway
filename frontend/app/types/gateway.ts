@@ -81,6 +81,7 @@ export interface ServerHealth {
   shared: boolean;
 }
 export interface HealthEvent {
+  checkOutcome?: "success" | "failure" | "";
   id: number;
   serverId: number;
   serverName: string;

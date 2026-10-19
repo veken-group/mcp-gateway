@@ -107,8 +107,8 @@ if (settings.value?.columns) {
     settings.value = { ...settings.value, columns: ordered };
   }
 }
-const dirty = ref(false);
-watch(
+useLazyTableRefresh(
+  () => props.active,
   () => [
     props.server.id,
     props.server.version,
@@ -116,18 +116,7 @@ watch(
     props.server.lastSyncedAt,
     props.revision,
   ],
-  () => {
-    dirty.value = true;
-  },
-);
-watch(
-  () => [props.active, dirty.value],
-  async () => {
-    if (props.active && dirty.value) {
-      dirty.value = false;
-      await table.value?.refresh();
-    }
-  },
+  () => table.value?.refresh(),
 );
 async function toggle(tool: MCPTool, enabled: boolean) {
   if (pending.has(tool.id)) return;

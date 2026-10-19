@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-dvh min-h-0 overflow-hidden">
+  <div class="gateway-layout flex h-dvh min-h-0 overflow-hidden">
     <ProLayoutDefault class="min-w-0">
       <slot />
       <template #footer="{ state }">

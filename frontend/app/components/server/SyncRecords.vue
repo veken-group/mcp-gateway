@@ -18,26 +18,15 @@ const useHistoryApi = () => ({
   countAndList: (query: QueryTemplate<ToolSyncRecord>) =>
     api.countAndList(serverCatalogQuery(query, props.server.id)),
 });
-const dirty = ref(false);
-watch(
+useLazyTableRefresh(
+  () => props.active,
   () => [
     props.server.id,
     props.server.version,
     props.server.lastSyncedAt,
     props.revision,
   ],
-  () => {
-    dirty.value = true;
-  },
-);
-watch(
-  () => [props.active, dirty.value],
-  async () => {
-    if (props.active && dirty.value) {
-      dirty.value = false;
-      await table.value?.refresh();
-    }
-  },
+  () => table.value?.refresh(),
 );
 </script>
 <template>

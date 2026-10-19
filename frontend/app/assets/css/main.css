@@ -1,6 +1,7 @@
 @import "tailwindcss" theme(static);
 @import "@nuxt/ui";
 @import "v-nuxt-ui";
+@import "./analysis.css";
 
 @source inline("col-span-12 col-span-24 sm:col-span-12 sm:col-span-24");
 
@@ -56,4 +57,17 @@ pre {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Scope each expansion to its own table, including nested Server call records. */
+.mcp-call-records [id^="v-table-portal-"] {
+  container-type: inline-size;
+}
+.mcp-call-records td:has(> .sticky > [role="expand-row"]) {
+  padding: 0;
+}
+.mcp-call-records .sticky:has(> [role="expand-row"]) {
+  inset-inline: 0;
+  width: 100cqw !important;
+  padding: 16px;
 }
