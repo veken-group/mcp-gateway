@@ -64,6 +64,38 @@ Server 管理提供独立健康状态、按需加载的健康页签、手动检�
 
 健康异常不隐藏工具，不改变人工启停，也不自动重放业务操作。进程退出会取消并等待后台任务，再释放数据库。当前只支持一个网关进程管理同一 SQLite 数据库。
 
+## 工具调用记录与 OTel
+
+工具调用默认保存到 `mcp_tool_call_records`，同时向 stdout 输出一条 JSON 完成日志。后台的「调用记录」及 Server 内页签支持筛选、分页和按需加载详情。结果区分成功、工具错误、网关错误、超时、取消和中断；`isError=true` 不计为成功。记录默认保留 30 天，参数与结果默认不保存。
+
+不配置 OTel 也可正常使用上述功能。启用 `[telemetry] enabled=true` 后，按信号开关导出 traces、logs、metrics。示例（Collector 地址按部署环境填写）：
+
+```toml
+[telemetry]
+enabled = true
+service-name = "veken-mcp-gateway"
+traces-enabled = true
+logs-enabled = true
+metrics-enabled = true
+endpoint = "http://alloy:4318"
+protocol = "http/protobuf"
+sampler = "parentbased_always_on"
+sampler-arg = 1.0
+
+[telemetry.resource-attributes]
+"service.namespace" = "veken"
+"deployment.environment.name" = "production"
+
+[telemetry.headers]
+# Authorization = "Basic <base64(instance-id:token)>"
+```
+
+地址、协议、认证请求头、资源属性及采样均可在 TOML 中配置，不需要写 Docker 环境变量。HTTP 共用 `endpoint` 是基础地址（允许 `/otlp` 前缀），自动追加 `/v1/{signal}`；gRPC 使用 `http://alloy:4317` 与 `protocol="grpc"`。`[telemetry.traces]`、`[telemetry.logs]`、`[telemetry.metrics]` 可分别覆盖地址、协议、请求头，其中 HTTP 信号地址需包含完整 `/v1/...` 路径。配置文件的显式值优先于环境变量；未指定的导出参数继续兼容标准 OTel 环境变量，`OTEL_SDK_DISABLED` 仍可禁用 SDK。配置在启动时读取，修改后需重启。
+
+默认启用后的信号为 traces、metrics，OTLP logs 默认关闭，以便选择 stdout 采集或直发 OTLP，避免日志双份摄取。Trace 采样不影响数据库和本地日志；Collector 故障不重试业务工具、不改变调用结果。
+
+完整配置见示例文件，错误摘要使用固定安全说明。可选内容保存只写数据库：参数做字段脱敏、截断，返回结果完整保存，不自动发往 OTel。实现与限制见 [工具调用记录](docs/mcp-tool-call-records.md)。
+
 ## 管理表格 API
 
 原生 `useApi` 调用下列接口，统一响应为 `{success, code, showType, data}`：
@@ -176,3 +208,7 @@ scripts/dev.mjs     本地进程启动与退出
 使用发布版 `v-nuxt-ui 0.3.33`，直接复用其 footer 插槽、`toolbarPortal` / `toolbarVisible` 和模态查询按钮修复，不再使用本地路径依赖或补丁。`pnpm-workspace.yaml` 补充该版本运行时导入但尚未声明的 Vue Flow 依赖。
 
 功能模块设计见 [文档目录](docs/README.md)，包括健康检测与恢复、Toolsets / Virtual MCP 和工具调用记录。管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
+
+## MCP 分析看板
+
+后台 `/analysis` 提供调用、性能、可用度、同步四类分析，直接查询现有数据库实时计算，支持时间与 Server/工具筛选、等长前期对比、精确耗时分位数及服务与工具排行，不依赖 OTel，不新增汇总表或分析缓存。健康观测现保存每次检查的原始结果，旧状态事件不冒充完整探测样本；可用度是检查观测结果，不代表连续 SLA。详细口径见 [分析看板](docs/mcp-analysis-dashboard.md)。
