@@ -22,6 +22,7 @@ export function useHealthEventColumns(includeServer = false) {
     {
       accessorKey: "occurredAt",
       header: "时间（北京时间）",
+      sortOption: true,
       filterOption: { type: "date-picker" },
       cell: ({ row }) => formatBeijingTime(row.original.occurredAt),
     },

@@ -23,11 +23,11 @@ useLazyTableRefresh(
 );
 </script>
 <template>
-  <section :aria-label="`${server.name} 的健康状态`" class="min-w-0">
+  <section :aria-label="`${server.name} 的健康检查`" class="min-w-0">
     <ProTable
       ref="table"
       :name="`mcp-health-events-${server.id}`"
-      cn-name="健康事件"
+      cn-name="健康检查"
       class="h-96 min-w-0 [&>div:last-of-type>div.truncate]:hidden"
       :toolbar-portal="toolbarTarget"
       :toolbar-visible="active"

@@ -216,7 +216,7 @@ async function toggle(row: MCPServer) {
     ]"
     :extra-row-actions="[
       {
-        label: '检查健康',
+        label: '健康检查',
         icon: 'i-lucide-heart-pulse',
         asyncFn: withRowErrorToast(checkHealth),
       },

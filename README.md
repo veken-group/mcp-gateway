@@ -29,9 +29,9 @@ pnpm dev
 5. 客户端连接 `http://127.0.0.1:5178/mcp`，或直接连接后端 `http://127.0.0.1:18080/mcp`。
 6. 需要按场景收敛工具时，在「虚拟 MCP」创建入口，选择来源 Server 与工具，客户端连接 `.../mcp/{slug}`。
 
-后台的「接入指南」会展示当前访问地址对应的配置和请求示例。
+虚拟 MCP 行展开区的「接入配置」会展示对应入口的地址、客户端配置和请求示例。
 
-前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「虚拟 MCP」、「同步记录」和「接入指南」，分别位于 `/servers`、`/virtual-mcps`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、健康和同步记录页签；虚拟 MCP 行展开区包含基本信息、工具、接入配置和调用记录页签。虚拟 MCP 编辑支持跨 Server 勾选工具、全选/全不选/反选与失效项保留。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务与虚拟 MCP 支持批量删除，各目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏以一级菜单提供「分析看板」、「MCP Server」、「虚拟 MCP」和「运行记录」；「运行记录」下包含「健康检查」、「同步记录」和「调用记录」三个子菜单。健康检查页位于 `/health-checks`，展示全部 Server 的检查事件。Server 行展开区包含基本信息、Tools、健康检查和同步记录页签；虚拟 MCP 行展开区包含基本信息、工具、接入配置和调用记录页签。虚拟 MCP 编辑支持跨 Server 勾选工具、全选/全不选/反选与失效项保留。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务与虚拟 MCP 支持批量删除，各目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
 
 ## 虚拟 MCP
 
@@ -213,7 +213,7 @@ frontend/
   app/components/virtualMcp/  虚拟 MCP 列表、编辑、详情与接入配置
   app/components/health/      健康状态徽标
   app/components/tool/        工具定义弹窗
-  app/pages/        MCP Server、虚拟 MCP、工具目录兼容页、接入指南
+  app/pages/        MCP Server、虚拟 MCP、健康检查、记录与分析页面
   app/composables/         管理 API 与表格列定义
   app/composables/server/  行菜单和详情页共享的检查、同步操作
 scripts/dev.mjs     本地进程启动与退出

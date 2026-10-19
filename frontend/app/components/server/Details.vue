@@ -59,7 +59,7 @@ const items = [
     value: "tools",
     slot: "tools",
   },
-  { label: "健康", value: "health", slot: "health" },
+  { label: "健康检查", value: "health", slot: "health" },
   { label: "同步记录", value: "history", slot: "history" },
   { label: "调用记录", value: "calls", slot: "calls" },
 ];
