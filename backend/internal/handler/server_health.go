@@ -5,9 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 
-	"github.com/ronannnn/infra/model/request/query"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"github.com/veken/veken-mcp-gateway/internal/service"
 )
@@ -67,24 +65,5 @@ func (h *Gateway) healthFail(w http.ResponseWriter, err error) {
 	Write(w, status, map[string]any{"code": code, "message": message})
 }
 func (h *Gateway) HealthEvents(w http.ResponseWriter, r *http.Request) {
-	var q query.Query
-	if !decode(w, r, &q) {
-		return
-	}
-	mode := repo.CatalogCountList
-	if strings.HasSuffix(r.URL.Path, "/list") {
-		mode = repo.CatalogList
-	} else if strings.HasSuffix(r.URL.Path, "/count") {
-		mode = repo.CatalogCount
-	}
-	page, err := h.Service.Repo.HealthEventPage(r.Context(), q, mode)
-	if err != nil {
-		h.fail(w, err)
-		return
-	}
-	if mode == repo.CatalogCount {
-		Write(w, 200, map[string]any{"data": page.Total})
-	} else {
-		Write(w, 200, map[string]any{"data": page})
-	}
+	serveCatalog(h, w, r, h.Service.Repo.HealthEventPage)
 }

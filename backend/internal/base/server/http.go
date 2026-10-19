@@ -15,9 +15,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/ronannnn/infra/cfg"
 	infraHandler "github.com/ronannnn/infra/handler"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/router"
 	"github.com/veken/veken-mcp-gateway/internal/service"
+	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
 )
 
@@ -26,10 +29,11 @@ type HttpServer struct {
 	apiV1Router *router.ApiV1Router
 	toolSync    *service.ToolSyncScheduler
 	health      *service.Health
+	calls       *observation.Recorder
 }
 
-func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health) *HttpServer {
-	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health}
+func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder) *HttpServer {
+	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls}
 	hs.HttpServerRunner.HttpServerBaseRunner = hs
 	return hs
 }
@@ -61,15 +65,18 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 	go func() {
 		defer close(workerDone)
 		var workers sync.WaitGroup
-		workers.Add(2)
+		workers.Add(3)
 		go func() { defer workers.Done(); hs.toolSync.Run(workerCtx) }()
 		go func() { defer workers.Done(); hs.health.Run(workerCtx) }()
+		go func() { defer workers.Done(); hs.calls.Run(workerCtx) }()
 		workers.Wait()
 	}()
 	defer func() { stopWorker(); <-workerDone }()
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
 	hs.Log.Infow("MCP Gateway ready", "address", listener.Addr().String(), "protocolVersion", model.ProtocolVersion, "startup", time.Since(startTime))
+	hs.calls.Event(ctx, "gateway.started", false, attribute.String("service.version", infra.ApplicationVersion), attribute.String("mcp.protocol.version", model.ProtocolVersion), attribute.Int64("startup_ms", time.Since(startTime).Milliseconds()))
+	defer hs.calls.Event(context.Background(), "gateway.stopped", false)
 	select {
 	case err := <-result:
 		if errors.Is(err, http.ErrServerClosed) {

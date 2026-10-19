@@ -8,13 +8,15 @@ import (
 
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
 )
 
 var errSyncAttemptRecorded = errors.New("sync attempt already recorded")
 
-func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *model.ToolSyncRecord) error {
+func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *model.ToolSyncRecord) (returnErr error) {
 	var before int64
 	if err := s.Repo.DB.WithContext(ctx).Model(&model.Tool{}).Where("server_id = ?", server.Id).Count(&before).Error; err != nil {
 		return err
@@ -37,11 +39,18 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 		return errSyncAttemptRecorded
 	}
 
+	ctx, op := s.Calls.StartOperation(ctx, "sync", server, record.Trigger)
+	var operationErr error
+	defer func() {
+		op.End(errors.Join(operationErr, returnErr), attribute.Int("attempt", record.Attempt), attribute.Int("tools_before", record.ToolsBefore), attribute.Int("tools_after", record.ToolsAfter), attribute.Int("tools_added", record.Added), attribute.Int("tools_updated", record.Updated), attribute.Int("tools_removed", record.Removed))
+	}()
 	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	sequence := s.Health.NextSequence()
 	discoveryStarted := time.Now()
-	tools, version, err := mcpclient.DiscoverTools(syncCtx, server)
+	discoveryCtx, discoverySpan := s.Calls.Phase(syncCtx, "mcp.upstream.discover_tools")
+	tools, version, err := mcpclient.DiscoverTools(discoveryCtx, server)
+	observation.EndPhase(discoverySpan, err)
 	healthErr := err
 	var directoryErr *mcpclient.DirectoryError
 	if errors.As(err, &directoryErr) {
@@ -95,11 +104,14 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 			if err := tx.Model(&model.Server{}).Where("id = ?", server.Id).Updates(map[string]any{"status": "healthy", "last_error": "", "last_synced_at": now, "protocol_version": version}).Error; err != nil {
 				return err
 			}
+			record.Added, record.Updated, record.Removed, record.ToolsAfter = added, updated, int(before)+added-len(tools), len(tools)
 			return tx.Model(record).Updates(map[string]any{"status": "success", "finished_at": now, "duration_ms": now.Sub(record.StartedAt).Milliseconds(), "tools_after": len(tools), "added": added, "updated": updated, "removed": int(before) + added - len(tools)}).Error
 		})
 	}
+	operationErr = err
 	if err != nil {
-		failureCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		record.Added, record.Updated, record.Removed, record.ToolsAfter = 0, 0, 0, int(before)
+		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		now := time.Now().UTC()
 		status := "error"

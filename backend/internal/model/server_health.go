@@ -29,6 +29,7 @@ type ServerHealthState struct {
 func (ServerHealthState) TableName() string { return "mcp_server_health_states" }
 
 type ServerHealthEvent struct {
+	CheckOutcome     string     `json:"checkOutcome"`
 	Id               uint       `json:"id" gorm:"primaryKey"`
 	ServerId         uint       `json:"serverId" gorm:"index:health_server_time,priority:1"`
 	ServerName       string     `json:"serverName"`

@@ -95,17 +95,27 @@ func Probe(ctx context.Context, server *model.Server, method string) (actual, ve
 	actual = method
 	if method != "list_tools" {
 		actual = "ping"
-		err = session.Ping(UpstreamContext(ctx), nil)
+		pingCtx, pingSpan := startProtocol(ctx, "ping")
+		err = session.Ping(UpstreamContext(pingCtx), nil)
+		var rpc *jsonrpc.Error
+		fallback := method == "auto" && errors.As(err, &rpc) && rpc.Code == jsonrpc.CodeMethodNotFound
+		if fallback {
+			pingSpan.AddEvent("fallback_to_tools_list")
+			endProtocol(pingSpan, nil)
+		} else {
+			endProtocol(pingSpan, err)
+		}
 		if err == nil {
 			return actual, version, nil
 		}
-		var rpc *jsonrpc.Error
-		if method != "auto" || !errors.As(err, &rpc) || rpc.Code != jsonrpc.CodeMethodNotFound {
+		if !fallback {
 			return actual, version, classifyError(ctx, err, int(transport.lastStatus.Load()), actual, time.Duration(transport.retryAfter.Load()))
 		}
 	}
 	actual = "list_tools"
-	_, err = session.ListTools(UpstreamContext(ctx), nil)
+	listCtx, listSpan := startProtocol(ctx, "tools/list")
+	_, err = session.ListTools(UpstreamContext(listCtx), nil)
+	endProtocol(listSpan, err)
 	if err != nil {
 		err = classifyError(ctx, err, int(transport.lastStatus.Load()), actual, time.Duration(transport.retryAfter.Load()))
 	}

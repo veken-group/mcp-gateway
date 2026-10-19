@@ -10,7 +10,10 @@ import (
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -36,6 +39,7 @@ type healthFlight struct {
 	err        error
 }
 type Health struct {
+	calls    *observation.Recorder
 	repo     *repo.Gateway
 	cfg      *infra.HealthCheckCfg
 	syncCfg  *infra.ToolSyncCfg
@@ -52,10 +56,10 @@ type Health struct {
 	wake     chan struct{}
 }
 
-func NewHealth(r *repo.Gateway, cfg *infra.HealthCheckCfg, syncCfg *infra.ToolSyncCfg, log *zap.SugaredLogger) *Health {
+func NewHealth(r *repo.Gateway, cfg *infra.HealthCheckCfg, syncCfg *infra.ToolSyncCfg, log *zap.SugaredLogger, calls *observation.Recorder) *Health {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Health{
-		repo: r, cfg: cfg, syncCfg: syncCfg, log: log,
+		repo: r, cfg: cfg, syncCfg: syncCfg, log: log, calls: calls,
 		plans:   make(map[uint]*healthPlan),
 		flights: make(map[uint]*healthFlight),
 		slots:   make(chan struct{}, cfg.MaxConcurrency),
@@ -158,6 +162,8 @@ func (h *Health) start(ctx context.Context, id uint, manual bool) (*healthFlight
 		plan.lastManual = time.Now()
 	}
 	runCtx, cancel := context.WithTimeout(h.ctx, h.cfg.Timeout)
+	// Share trace context, while a disconnected manual caller cannot cancel a shared probe.
+	runCtx = trace.ContextWithSpan(runCtx, trace.SpanFromContext(ctx))
 	flight := &healthFlight{done: make(chan struct{}), cancel: cancel, generation: server.HealthGeneration}
 	h.flights[id] = flight
 	method := server.HealthCheckMethod
@@ -174,11 +180,14 @@ func (h *Health) execute(ctx context.Context, server *model.Server, seq uint64, 
 	defer h.wg.Done()
 	defer flight.cancel()
 	started := time.Now()
-	actual, version, probeErr := mcpclient.Probe(ctx, server, method)
 	source := "scheduled"
 	if manual {
 		source = "manual"
 	}
+	ctx, op := h.calls.StartOperation(ctx, "health_check", server, source)
+	probeCtx, probeSpan := h.calls.Phase(ctx, "mcp.upstream.probe")
+	actual, version, probeErr := mcpclient.Probe(probeCtx, server, method)
+	observation.EndPhase(probeSpan, probeErr)
 	// Parent cancellation means shutdown/config replacement; a probe deadline is failure.
 	var persistErr error
 	if h.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled) {
@@ -187,7 +196,7 @@ func (h *Health) execute(ctx context.Context, server *model.Server, seq uint64, 
 		persistErr = h.Observe(context.WithoutCancel(ctx), server, seq, source, actual, version, started, probeErr)
 	}
 	if persistErr == nil {
-		viewCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		viewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		flight.result, persistErr = h.View(viewCtx, server.Id)
 		cancel()
 		if flight.result != nil {
@@ -198,11 +207,20 @@ func (h *Health) execute(ctx context.Context, server *model.Server, seq uint64, 
 		}
 	}
 	if errors.Is(persistErr, repo.ErrHealthSuperseded) && h.ctx.Err() == nil {
-		readCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		flight.result, _ = h.View(readCtx, server.Id)
 		cancel()
 	}
 	flight.err = persistErr
+	outcomeErr := probeErr
+	if persistErr != nil {
+		outcomeErr = persistErr
+	}
+	attrs := []attribute.KeyValue{attribute.String("mcp.probe.method", actual), attribute.String("mcp.protocol.version", version)}
+	if flight.result != nil {
+		attrs = append(attrs, attribute.String("health.status", flight.result.HealthStatus))
+	}
+	op.End(outcomeErr, attrs...)
 	if persistErr != nil && !errors.Is(persistErr, repo.ErrHealthSuperseded) {
 		h.log.Errorw("health result persistence failed", "serverId", server.Id)
 	}

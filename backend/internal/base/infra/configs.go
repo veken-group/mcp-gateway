@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ronannnn/infra/cfg"
 	"github.com/ronannnn/infra/log"
@@ -31,12 +32,15 @@ type WebCfg struct {
 }
 
 type Cfg struct {
-	Sys         cfg.Sys        `mapstructure:"sys"`
-	Log         log.Cfg        `mapstructure:"log"`
-	Db          DbCfg          `mapstructure:"db"`
-	Web         WebCfg         `mapstructure:"web"`
-	ToolSync    ToolSyncCfg    `mapstructure:"tool-sync"`
-	HealthCheck HealthCheckCfg `mapstructure:"health-check"`
+	ToolCallRecords ToolCallRecordsCfg `mapstructure:"tool-call-records"`
+	ToolCallLog     ToolCallLogCfg     `mapstructure:"tool-call-log"`
+	Telemetry       TelemetryCfg       `mapstructure:"telemetry"`
+	Sys             cfg.Sys            `mapstructure:"sys"`
+	Log             log.Cfg            `mapstructure:"log"`
+	Db              DbCfg              `mapstructure:"db"`
+	Web             WebCfg             `mapstructure:"web"`
+	ToolSync        ToolSyncCfg        `mapstructure:"tool-sync"`
+	HealthCheck     HealthCheckCfg     `mapstructure:"health-check"`
 }
 
 func configFilepath() string {
@@ -60,15 +64,20 @@ func fileExists(name string) bool {
 
 func NewCfg(filename string) (*Cfg, error) {
 	config := &Cfg{
-		Sys:         cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
-		Log:         log.Cfg{Level: "info", LogInConsole: true},
-		Db:          DbCfg{Path: ".data/gateway.db"},
-		ToolSync:    defaultToolSyncCfg(),
-		HealthCheck: defaultHealthCheckCfg(),
+		ToolCallRecords: ToolCallRecordsCfg{Enabled: true, RetentionDays: 30, MaxContentBytes: 16384},
+		ToolCallLog:     ToolCallLogCfg{StdoutEnabled: true},
+		Telemetry:       TelemetryCfg{ServiceName: ApplicationName, TracesEnabled: true, MetricsEnabled: true, HTTPEnabled: true, DatabaseEnabled: true, RuntimeEnabled: true, OperationsEnabled: true, SlowThreshold: time.Second},
+		Sys:             cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
+		Log:             log.Cfg{Level: "info", LogInConsole: true},
+		Db:              DbCfg{Path: ".data/gateway.db"},
+		ToolSync:        defaultToolSyncCfg(),
+		HealthCheck:     defaultHealthCheckCfg(),
 	}
 	// Read once at startup. Mutating injected DB/server settings during a file
 	// watcher callback would not reconfigure those resources and would race.
-	v := viper.New()
+	// OTel resource attribute keys contain literal dots (e.g. service.namespace).
+	// Preserve them as map keys rather than interpreting them as nested config paths.
+	v := viper.NewWithOptions(viper.KeyDelimiter("::"))
 	v.SetConfigFile(filename)
 	v.SetConfigType("toml")
 	if err := v.ReadInConfig(); err != nil {
@@ -104,6 +113,9 @@ func NewCfg(filename string) (*Cfg, error) {
 		return nil, err
 	}
 
+	if err := config.validateObservation(); err != nil {
+		return nil, err
+	}
 	return config, nil
 }
 

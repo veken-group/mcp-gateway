@@ -7,17 +7,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
-	"github.com/veken/veken-mcp-gateway/internal/model"
-	"github.com/veken/veken-mcp-gateway/internal/repo"
-	"gorm.io/gorm"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
+	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 var (
@@ -36,16 +41,17 @@ func (e ValidationError) Error() string { return e.Message }
 type Gateway struct {
 	Repo   *repo.Gateway
 	Health *Health
+	Calls  *observation.Recorder
 	mu     sync.Mutex
 }
 
-func New(r *repo.Gateway, health *Health) (*Gateway, error) {
+func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := r.RecoverSyncRecords(ctx); err != nil {
 		return nil, err
 	}
-	return &Gateway{Repo: r, Health: health}, nil
+	return &Gateway{Repo: r, Health: health, Calls: calls}, nil
 }
 
 func validateInput(in *model.ServerInput) error {
@@ -355,13 +361,32 @@ func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
 			if request.Extra != nil {
 				forwarded = request.Extra.Header
 			}
-			session, err := mcpclient.Connect(ctx, server, forwarded)
+			s.Calls.Route(ctx, &current, server)
+			connectStart := time.Now()
+			connectCtx, connectSpan := s.Calls.Phase(ctx, "mcp.upstream.connect")
+			session, err := mcpclient.Connect(connectCtx, server, forwarded)
+			observation.EndPhase(connectSpan, err)
 			if err != nil {
+				s.Calls.ConnectFailed(ctx, time.Since(connectStart))
 				return nil, err
 			}
 			defer session.Close()
-			return session.CallTool(mcpclient.UpstreamContext(ctx), &mcp.CallToolParams{Name: current.Name, Arguments: request.Params.Arguments})
+			s.Calls.Connected(ctx, time.Since(connectStart))
+			trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
+			callCtx, span := s.Calls.Upstream(ctx, current.Name)
+			meta := propagation.MapCarrier{}
+			propagation.TraceContext{}.Inject(callCtx, meta)
+			requestMeta := mcp.Meta{}
+			for key, value := range meta {
+				requestMeta[key] = value
+			}
+			executeStart := time.Now()
+			result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{Name: current.Name, Arguments: request.Params.Arguments, Meta: requestMeta})
+			s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
+			observation.EndUpstream(span, result, callErr)
+			return result, callErr
 		})
 	}
+	gateway.AddReceivingMiddleware(s.Calls.Middleware)
 	return gateway, nil
 }

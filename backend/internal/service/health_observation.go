@@ -57,10 +57,11 @@ func (h *Health) Observe(ctx context.Context, server *model.Server, seq uint64, 
 	}
 	now := time.Now().UTC()
 	duration := time.Since(started).Milliseconds()
-	persistCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	var nextProbe time.Time
 	expedite := false
+	var transition *model.ServerHealthEvent
 	err := h.repo.ApplyHealth(persistCtx, server, seq, func(state *model.ServerHealthState) *model.ServerHealthEvent {
 		old := state.Status
 		outage := state.UnhealthySince
@@ -118,19 +119,30 @@ func (h *Health) Observe(ctx context.Context, server *model.Server, seq uint64, 
 		state.ProtocolVersion = version
 		state.NextCheckAt = &next
 		state.FreshUntil = &fresh
-		if old == state.Status {
-			return nil
+		outcome := "success"
+		if probeErr != nil {
+			outcome = "failure"
 		}
 		kind := state.Status
+		if old == state.Status {
+			kind = "check"
+		}
 		if old == "unknown" {
 			kind = "initial_result"
-		} else if state.Status == "healthy" {
+		} else if old != state.Status && state.Status == "healthy" {
 			kind = "recovered"
 		}
-		event := &model.ServerHealthEvent{EventType: kind, Source: source, FromStatus: old, ToStatus: state.Status, OccurredAt: now, DurationMs: duration, ErrorCategory: state.ErrorCategory, ErrorMessage: state.ErrorMessage, UnhealthySince: outage}
+		eventOutage := state.UnhealthySince
+		if eventOutage == nil && outage != nil && state.Status == "healthy" {
+			eventOutage = outage
+		}
+		event := &model.ServerHealthEvent{CheckOutcome: outcome, EventType: kind, Source: source, FromStatus: old, ToStatus: state.Status, OccurredAt: now, DurationMs: duration, ErrorCategory: state.ErrorCategory, ErrorMessage: state.ErrorMessage, UnhealthySince: eventOutage}
 		if state.Status == "healthy" && outage != nil {
 			d := now.Sub(*outage).Milliseconds()
 			event.OutageDurationMs = &d
+		}
+		if old != state.Status {
+			transition = event
 		}
 		return event
 	})
@@ -140,6 +152,9 @@ func (h *Health) Observe(ctx context.Context, server *model.Server, seq uint64, 
 			plan.next = nextProbe
 		}
 		h.mu.Unlock()
+	}
+	if err == nil && transition != nil {
+		h.calls.HealthChanged(ctx, server, transition)
 	}
 	return err
 }

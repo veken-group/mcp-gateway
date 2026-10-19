@@ -3,17 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"github.com/go-chi/chi/v5"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/veken/veken-mcp-gateway/internal/model"
-	"github.com/veken/veken-mcp-gateway/internal/repo"
-	"github.com/veken/veken-mcp-gateway/internal/service"
-	"go.uber.org/zap"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"github.com/veken/veken-mcp-gateway/internal/service"
+	"go.uber.org/zap"
 )
 
 type Gateway struct {
@@ -123,51 +123,13 @@ func (h *Gateway) Save(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Gateway) Catalog(w http.ResponseWriter, r *http.Request) {
-	var q query.Query
-	if !decode(w, r, &q) {
-		return
-	}
-	mode := repo.CatalogCountList
-	if strings.HasSuffix(r.URL.Path, "/list") {
-		mode = repo.CatalogList
-	} else if strings.HasSuffix(r.URL.Path, "/count") {
-		mode = repo.CatalogCount
-	}
-	if strings.Contains(r.URL.Path, "/sync-records/") {
-		data, err := h.Service.Repo.SyncRecordPage(r.Context(), q, mode)
-		if err != nil {
-			h.fail(w, err)
-			return
-		}
-		if mode == repo.CatalogCount {
-			Write(w, 200, map[string]any{"data": data.Total})
-			return
-		}
-		Write(w, 200, map[string]any{"data": data})
-		return
-	}
-	if strings.Contains(r.URL.Path, "/servers/") {
-		data, err := h.Service.Repo.ServerPage(r.Context(), q, mode)
-		if err != nil {
-			h.fail(w, err)
-			return
-		}
-		if mode == repo.CatalogCount {
-			Write(w, 200, map[string]any{"data": data.Total})
-			return
-		}
-		Write(w, 200, map[string]any{"data": data})
-	} else {
-		data, err := h.Service.Repo.ToolPage(r.Context(), q, mode)
-		if err != nil {
-			h.fail(w, err)
-			return
-		}
-		if mode == repo.CatalogCount {
-			Write(w, 200, map[string]any{"data": data.Total})
-			return
-		}
-		Write(w, 200, map[string]any{"data": data})
+	switch {
+	case strings.Contains(r.URL.Path, "/sync-records/"):
+		serveCatalog(h, w, r, h.Service.Repo.SyncRecordPage)
+	case strings.Contains(r.URL.Path, "/servers/"):
+		serveCatalog(h, w, r, h.Service.Repo.ServerPage)
+	default:
+		serveCatalog(h, w, r, h.Service.Repo.ToolPage)
 	}
 }
 func (h *Gateway) BatchDelete(w http.ResponseWriter, r *http.Request) {
@@ -290,6 +252,9 @@ func (h *Gateway) Tools(w http.ResponseWriter, r *http.Request) {
 	Write(w, 200, map[string]any{"data": result})
 }
 func (h *Gateway) MCP(w http.ResponseWriter, r *http.Request) {
+	h.Service.Calls.HTTP(http.HandlerFunc(h.serveMCP)).ServeHTTP(w, r)
+}
+func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.Header.Get("MCP-Protocol-Version") != model.ProtocolVersion {
 		Write(w, 400, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": mcp.CodeUnsupportedProtocolVersion, "message": "Unsupported protocol version", "data": map[string]any{"supported": []string{model.ProtocolVersion}, "requested": r.Header.Get("MCP-Protocol-Version")}}})
 		return
@@ -299,5 +264,5 @@ func (h *Gateway) MCP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 1 << 20}).ServeHTTP(w, r)
+	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true}).ServeHTTP(w, r)
 }

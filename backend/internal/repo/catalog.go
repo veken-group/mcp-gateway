@@ -3,14 +3,15 @@ package repo
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"strings"
+	"time"
+
 	"github.com/ronannnn/infra/model/request/query"
 	"github.com/ronannnn/infra/model/response"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
-	"reflect"
-	"strings"
-	"time"
 )
 
 type QueryError struct{ Message string }
@@ -131,7 +132,7 @@ func catalogPage[T schema.Tabler](ctx context.Context, db *gorm.DB, q query.Quer
 		return nil, err
 	}
 	filter := query.ConditionFilter{EnableWhere: true, EnableOrder: true}
-	conditions, err := query.MakeConditionFromQuery(q, row, filter)
+	conditions, err := catalogConditions(q, row, filter)
 	if err != nil {
 		return nil, QueryError{err.Error()}
 	}

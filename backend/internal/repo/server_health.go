@@ -79,7 +79,7 @@ func ResetServerHealth(tx *gorm.DB, server *model.Server, eventType string) erro
 
 func (r *Gateway) HealthEventPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ServerHealthEvent], error) {
 	return catalogPage[model.ServerHealthEvent](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&model.ServerHealthEvent{}).Select("id,server_id,server_name,namespace,event_type,source,from_status,to_status,occurred_at,duration_ms,error_category,error_message,unhealthy_since,outage_duration_ms")
+		return tx.Model(&model.ServerHealthEvent{}).Select("id,server_id,server_name,namespace,check_outcome,event_type,source,from_status,to_status,occurred_at,duration_ms,error_category,error_message,unhealthy_since,outage_duration_ms")
 	})
 }
 

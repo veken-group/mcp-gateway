@@ -41,3 +41,54 @@ jitter-ratio = 0.0
 stale-grace = "30s"
 manual-cooldown = "5s"
 event-retention-days = 30
+
+[tool-call-records]
+enabled = true
+retention-days = 30
+capture-arguments = true
+capture-results = true
+# Applies only to arguments. Results are stored without redaction or truncation.
+max-content-bytes = 16384
+
+[tool-call-log]
+# Tool completion logs are sent via OTLP; avoid duplicate Docker stdout ingestion.
+stdout-enabled = false
+
+[telemetry]
+enabled = true
+service-name = "veken-mcp-gateway"
+traces-enabled = true
+logs-enabled = true
+metrics-enabled = true
+# Capture metadata only; full tool payloads stay in the call-record database.
+http-enabled = true
+database-enabled = true
+runtime-enabled = true
+operations-enabled = true
+# Slow database operations produce an additional warning; tool slowness is a Trace event.
+slow-threshold = "1s"
+# Shared OTLP base URL. HTTP appends /v1/traces, /v1/logs and /v1/metrics.
+# Change to http://alloy:4318 when Alloy is on the same container network.
+endpoint = "http://192.168.100.63:4318"
+protocol = "http/protobuf"
+sampler = "parentbased_always_on"
+sampler-arg = 1.0
+
+[telemetry.resource-attributes]
+"service.namespace" = "veken"
+"deployment.environment.name" = "development"
+
+[telemetry.headers]
+# Authorization = "Basic <base64(instance-id:token)>"
+
+# Optional signal-specific overrides. Leave commented to use the shared Alloy URL.
+# HTTP signal URLs must include the signal path; configure tenant headers only if required.
+# [telemetry.traces]
+# endpoint = "http://192.168.100.63:4318/v1/traces"
+# protocol = "http/protobuf"
+# [telemetry.traces.headers]
+# "X-Scope-OrgID" = "tenant-id"
+# [telemetry.metrics]
+# endpoint = "http://192.168.100.63:4318/v1/metrics"
+# [telemetry.logs]
+# endpoint = "http://192.168.100.63:4318/v1/logs"

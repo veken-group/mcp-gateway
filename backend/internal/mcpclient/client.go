@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/veken/veken-mcp-gateway/internal/model"
 	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/model"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type headersTransport struct {
@@ -27,7 +31,13 @@ func (upstreamContext) Value(any) any { return nil }
 
 // UpstreamContext preserves cancellation and deadlines while keeping the SDK's
 // incoming transport metadata out of the independently negotiated upstream leg.
-func UpstreamContext(ctx context.Context) context.Context { return upstreamContext{ctx} }
+func UpstreamContext(ctx context.Context) context.Context {
+	clean := trace.ContextWithSpan(upstreamContext{ctx}, trace.SpanFromContext(ctx))
+	if tracer, ok := ctx.Value(tracerKey{}).(trace.Tracer); ok {
+		clean = WithTracer(clean, tracer)
+	}
+	return clean
+}
 
 func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cloned := req.Clone(req.Context())
@@ -35,6 +45,7 @@ func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	for k, vs := range t.headers {
 		cloned.Header[k] = append([]string(nil), vs...)
 	}
+	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(cloned.Header))
 	response, err := t.base.RoundTrip(cloned)
 	if response != nil {
 		t.lastStatus.Store(int32(response.StatusCode))
@@ -46,7 +57,9 @@ func Connect(ctx context.Context, server *model.Server, forwarded http.Header) (
 	session, _, err := connect(ctx, server, forwarded)
 	return session, err
 }
-func connect(ctx context.Context, server *model.Server, forwarded http.Header) (*mcp.ClientSession, *headersTransport, error) {
+func connect(ctx context.Context, server *model.Server, forwarded http.Header) (out *mcp.ClientSession, transportOut *headersTransport, returnErr error) {
+	ctx, span := startProtocol(ctx, "initialize")
+	defer func() { endProtocol(span, returnErr) }()
 	ctx = UpstreamContext(ctx)
 	headers := http.Header{}
 	var stored map[string]string
@@ -87,7 +100,10 @@ func DiscoverTools(ctx context.Context, server *model.Server) ([]*mcp.Tool, stri
 	seen := map[string]bool{}
 	cursor := ""
 	for pages := 0; pages < 100; pages++ {
-		result, err := session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		pageCtx, pageSpan := startProtocol(ctx, "tools/list")
+		result, err := session.ListTools(pageCtx, &mcp.ListToolsParams{Cursor: cursor})
+		pageSpan.SetAttributes(attribute.Int("mcp.page.index", pages))
+		endProtocol(pageSpan, err)
 		if err != nil {
 			return nil, version, classifyError(ctx, err, int(transport.lastStatus.Load()), "list_tools", time.Duration(transport.retryAfter.Load()))
 		}
