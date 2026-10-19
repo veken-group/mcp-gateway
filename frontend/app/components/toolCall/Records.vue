@@ -2,9 +2,13 @@
 import type { QueryTemplate } from "v-nuxt-ui/types";
 import type { ToolCall } from "~/types/toolCall";
 import { useToolCallColumns } from "~/composables/toolCall/useToolCallColumns";
-import { serverCatalogQuery } from "~/utils/serverCatalogQuery";
+import {
+  serverCatalogQuery,
+  virtualMcpCatalogQuery,
+} from "~/utils/serverCatalogQuery";
 const props = defineProps<{
-  serverId: number;
+  serverId?: number;
+  virtualMcpId?: number;
   toolbarTarget: string;
   active: boolean;
   revision: number;
@@ -12,11 +16,21 @@ const props = defineProps<{
 const columns = useToolCallColumns({ expandable: false });
 const table = useTemplateRef("table");
 const api = useApi<ToolCall>("/tool-call-records");
+// Scope to one Server or one virtual entry without trusting user filters.
 const useRecordsApi = () => ({
   ...api,
   countAndList: (query: QueryTemplate<ToolCall>) =>
-    api.countAndList(serverCatalogQuery(query, props.serverId)),
+    api.countAndList(
+      props.virtualMcpId
+        ? virtualMcpCatalogQuery(query, props.virtualMcpId)
+        : serverCatalogQuery(query, props.serverId ?? 0),
+    ),
 });
+const tableName = computed(() =>
+  props.virtualMcpId
+    ? `mcp-virtual-mcp-calls-${props.virtualMcpId}`
+    : `mcp-tool-calls-${props.serverId}`,
+);
 useLazyTableRefresh(
   () => props.active,
   () => props.revision,
@@ -26,7 +40,7 @@ useLazyTableRefresh(
 <template>
   <ProTable
     ref="table"
-    :name="`mcp-tool-calls-${serverId}`"
+    :name="tableName"
     cn-name="调用记录"
     class="h-96 min-w-0 [&>div:last-of-type>div.truncate]:hidden"
     :toolbar-portal="toolbarTarget"

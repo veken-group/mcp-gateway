@@ -2,7 +2,7 @@
 import { ToolCallDetails } from "#components";
 import type { ToolCall } from "~/types/toolCall";
 import { useToolCallColumns } from "~/composables/toolCall/useToolCallColumns";
-const columns = useToolCallColumns({ includeServer: true });
+const columns = useToolCallColumns({ includeServer: true, includeEntry: true });
 const useRecordsApi = () => useApi<ToolCall>("/tool-call-records");
 </script>
 <template>

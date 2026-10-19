@@ -80,6 +80,11 @@ func (r *Recorder) Middleware(next mcp.MethodHandler) mcp.MethodHandler {
 		if req.GetExtra() != nil {
 			call.record.UserAgent = bounded(req.GetExtra().Header.Get("User-Agent"), 256)
 		}
+		if info, ok := VirtualMCPFromContext(ctx); ok {
+			call.record.VirtualMCPId = info.Id
+			call.record.VirtualMCPName = bounded(info.Name, 100)
+			call.record.VirtualMCPSlug = bounded(info.Slug, 48)
+		}
 		if r.cfg.ToolCallRecords.CaptureArguments {
 			call.record.Arguments, call.record.ArgumentsTruncated = capture(params.Arguments, r.cfg.ToolCallRecords.MaxContentBytes)
 			call.record.ArgumentsCaptured = call.record.Arguments != ""
@@ -115,7 +120,11 @@ func (r *Recorder) Route(ctx context.Context, tool *model.Tool, server *model.Se
 	c.record.Phase = "connect"
 	span := trace.SpanFromContext(ctx)
 	span.SetName("tools/call " + tool.GatewayName)
-	span.SetAttributes(attribute.String("gen_ai.tool.name", tool.GatewayName), attribute.Int("veken.mcp.server.id", int(server.Id)), attribute.String("veken.mcp.server.name", *server.Name), attribute.String("veken.mcp.namespace", *server.Namespace))
+	spanAttrs := []attribute.KeyValue{attribute.String("gen_ai.tool.name", tool.GatewayName), attribute.Int("veken.mcp.server.id", int(server.Id)), attribute.String("veken.mcp.server.name", *server.Name), attribute.String("veken.mcp.namespace", *server.Namespace), attribute.String("veken.mcp.entry.type", entryType(c.record))}
+	if c.record.VirtualMCPId > 0 {
+		spanAttrs = append(spanAttrs, attribute.Int("veken.mcp.virtual_mcp.id", int(c.record.VirtualMCPId)), attribute.String("veken.mcp.virtual_mcp.slug", c.record.VirtualMCPSlug), attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName))
+	}
+	span.SetAttributes(spanAttrs...)
 	r.persist(ctx, &c.record)
 }
 func (r *Recorder) ConnectFailed(ctx context.Context, elapsed time.Duration) {
@@ -143,7 +152,14 @@ func (r *Recorder) Executed(ctx context.Context, elapsed time.Duration, result *
 	}
 }
 func (r *Recorder) Upstream(ctx context.Context, name string) (context.Context, trace.Span) {
-	return r.telemetry.tracer.Start(ctx, "tools/call "+name, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.String("mcp.method.name", "tools/call"), attribute.String("gen_ai.operation.name", "execute_tool"), attribute.String("gen_ai.tool.name", name)))
+	attrs := []attribute.KeyValue{attribute.String("mcp.method.name", "tools/call"), attribute.String("gen_ai.operation.name", "execute_tool"), attribute.String("gen_ai.tool.name", name)}
+	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
+		attrs = append(attrs, attribute.String("veken.mcp.entry.type", entryType(c.record)))
+		if c.record.VirtualMCPId > 0 {
+			attrs = append(attrs, attribute.Int("veken.mcp.virtual_mcp.id", int(c.record.VirtualMCPId)), attribute.String("veken.mcp.virtual_mcp.slug", c.record.VirtualMCPSlug), attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName))
+		}
+	}
+	return r.telemetry.tracer.Start(ctx, "tools/call "+name, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
 }
 func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, err error, span trace.Span) {
 	now := time.Now().UTC()
@@ -214,7 +230,11 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 	if c.active {
 		r.telemetry.inflight.Add(context.WithoutCancel(ctx), -1, metric.WithAttributes(c.activeLabels...))
 	}
-	span.SetAttributes(append(attrs, attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.Int64("duration_ms", c.record.DurationMs), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.String("phase", c.record.Phase), attribute.Bool("outcome_known", c.record.OutcomeKnown))...)
+	spanAttrs := append(attrs, attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.Int64("duration_ms", c.record.DurationMs), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.String("phase", c.record.Phase), attribute.Bool("outcome_known", c.record.OutcomeKnown))
+	if c.record.VirtualMCPId > 0 {
+		spanAttrs = append(spanAttrs, attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName))
+	}
+	span.SetAttributes(spanAttrs...)
 	if r.slow(time.Since(c.started)) {
 		span.AddEvent("slow_call", trace.WithAttributes(attribute.Int64("duration_ms", c.record.DurationMs)))
 	}
@@ -250,11 +270,24 @@ func (r *Recorder) resolveTarget(parent context.Context, c *callState) {
 // Metric dimensions come only from catalog snapshots; unknown client tool names
 // stay in logs/traces and cannot create an unbounded series per invalid request.
 func callAttributes(c *callState) []attribute.KeyValue {
-	attrs := []attribute.KeyValue{attribute.Int("veken.mcp.server.id", int(c.record.ServerId))}
+	attrs := []attribute.KeyValue{
+		attribute.Int("veken.mcp.server.id", int(c.record.ServerId)),
+		attribute.String("veken.mcp.entry.type", entryType(c.record)),
+	}
+	if c.record.VirtualMCPId > 0 {
+		attrs = append(attrs, attribute.Int("veken.mcp.virtual_mcp.id", int(c.record.VirtualMCPId)), attribute.String("veken.mcp.virtual_mcp.slug", c.record.VirtualMCPSlug))
+	}
 	if c.record.ServerId > 0 {
 		attrs = append(attrs, attribute.String("gen_ai.tool.name", c.record.UpstreamToolName), attribute.String("veken.mcp.namespace", c.record.Namespace))
 	}
 	return attrs
+}
+
+func entryType(record model.ToolCallRecord) string {
+	if record.VirtualMCPId > 0 {
+		return "virtual"
+	}
+	return "unified"
 }
 func (r *Recorder) stage(ctx context.Context, c *callState, name, status string, elapsed time.Duration) {
 	attrs := append(callAttributes(c), attribute.String("phase", name), attribute.String("status", status))

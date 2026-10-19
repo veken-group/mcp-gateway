@@ -12,6 +12,7 @@ export const globalBizMenus = [
         to: "/analysis",
       },
       { label: "MCP Server", icon: "i-lucide-server", to: "/servers" },
+      { label: "虚拟 MCP", icon: "i-lucide-boxes", to: "/virtual-mcps" },
       {
         label: "调用记录",
         icon: "i-lucide-list-checks",

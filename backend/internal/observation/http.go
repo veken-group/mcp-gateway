@@ -41,6 +41,11 @@ func (r *Recorder) HTTP(next http.Handler) http.Handler {
 		defer r.active.Done()
 		ctx := propagation.TraceContext{}.Extract(req.Context(), propagation.HeaderCarrier(req.Header))
 		c := &callState{started: started, record: model.ToolCallRecord{ToolCallRow: model.ToolCallRow{CallId: rand.Text(), GatewayToolName: bounded(req.Header.Get("Mcp-Name"), 256), UserAgent: bounded(req.UserAgent(), 256), StartedAt: started.UTC(), Status: "running", Phase: "validate", ErrorType: "invalid_request"}}}
+		if info, ok := VirtualMCPFromContext(ctx); ok {
+			c.record.VirtualMCPId = info.Id
+			c.record.VirtualMCPName = bounded(info.Name, 100)
+			c.record.VirtualMCPSlug = bounded(info.Slug, 48)
+		}
 		if p := trace.SpanContextFromContext(ctx); p.IsValid() {
 			c.record.TraceId = p.TraceID().String()
 			c.record.ParentSpanId = p.SpanID().String()

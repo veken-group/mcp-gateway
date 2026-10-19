@@ -405,4 +405,4 @@ Server 新增或相关配置变化在数据库提交后通知调度器；先提�
 - [agentgateway 协议兼容](https://agentgateway.dev/docs/standalone/latest/documentation/mcp/spec-compatibility/)：参考新旧协议适配；本项目继续通过官方 SDK 和现有版本策略协商。
 - 本地官方 Go SDK v1.8.0：`ClientSession.Ping`、`ListTools` 与 `Connect` 用法作为实现依据；不能仅凭参考产品的传输实现推断本项目行为。
 - [工具调用记录](mcp-tool-call-records.md)：业务结果独立记录。
-- [Toolsets / Virtual MCP](mcp-toolsets.md)：健康状态不改变组合成员关系。
+- [虚拟 MCP](virtual-mcp.md)：健康状态不改变虚拟 MCP 的成员关系。

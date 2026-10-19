@@ -14,6 +14,20 @@ defineProps<{ record: ToolCall }>();
           record.serverName || "未解析来源"
         }}<span v-if="record.namespace" class="font-mono"
           >· {{ record.namespace }}</span
+        ><span
+          class="inline-flex items-center gap-1 text-muted"
+          aria-hidden="true"
+          >·</span
+        ><span class="inline-flex items-center gap-1"
+          ><UIcon name="i-lucide-boxes" class="size-4 shrink-0" />{{
+            record.virtualMcpId
+              ? record.virtualMcpName || "虚拟 MCP"
+              : "统一入口"
+          }}<span
+            v-if="record.virtualMcpId && record.virtualMcpSlug"
+            class="font-mono"
+            >· {{ record.virtualMcpSlug }}</span
+          ></span
         ></span
       ></template
     >
@@ -57,6 +71,19 @@ defineProps<{ record: ToolCall }>();
     <DetailField label="调用 ID"
       ><DetailCopyValue :value="record.callId" label="调用 ID"
     /></DetailField>
+    <DetailField label="入口" icon="i-lucide-boxes">
+      <span v-if="record.virtualMcpId" class="flex min-w-0 flex-wrap items-center gap-2">
+        <span class="break-all">{{
+          record.virtualMcpName || "虚拟 MCP"
+        }}</span>
+        <DetailCopyValue
+          v-if="record.virtualMcpSlug"
+          :value="record.virtualMcpSlug"
+          label="入口 slug"
+        />
+      </span>
+      <span v-else class="text-muted">统一入口 /mcp</span>
+    </DetailField>
     <DetailField label="Trace ID">
       <div v-if="record.traceId" class="space-y-2">
         <DetailCopyValue :value="record.traceId" label="Trace ID" /><UTooltip

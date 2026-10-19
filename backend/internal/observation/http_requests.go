@@ -56,10 +56,17 @@ func (r *Recorder) HTTPRequests(next http.Handler) http.Handler {
 			clean := context.WithoutCancel(ctx)
 			r.telemetry.httpDuration.Record(clean, elapsed.Seconds(), metric.WithAttributes(labels...))
 			r.telemetry.httpActive.Add(clean, -1, metric.WithAttributes(attribute.String("http.request.method", method)))
-			// Business tool logs already describe /mcp. Access summaries cover other routes;
-			// transport faults are still logged separately from MCP protocol failures.
-			if route != "/mcp" || status >= 400 {
-				r.Event(ctx, "http.request.completed", status >= 500, append(labels, attribute.Int64("duration_ms", elapsed.Milliseconds()), attribute.Int("response_bytes", wrapped.BytesWritten()))...)
+			// Business tool logs already describe both MCP entry shapes. Access summaries
+			// cover other routes; failures still log the requested virtual slug.
+			suppress := route == "/mcp" || route == "/mcp/{slug}"
+			if !suppress || status >= 400 {
+				eventAttrs := append([]attribute.KeyValue{}, labels...)
+				if route == "/mcp/{slug}" && status >= 400 {
+					if slug := chi.URLParam(req, "slug"); slug != "" {
+						eventAttrs = append(eventAttrs, attribute.String("veken.mcp.virtual_mcp.requested_slug", bounded(slug, 64)))
+					}
+				}
+				r.Event(ctx, "http.request.completed", status >= 500, append(eventAttrs, attribute.Int64("duration_ms", elapsed.Milliseconds()), attribute.Int("response_bytes", wrapped.BytesWritten()))...)
 			}
 			span.End()
 			if caught != nil {

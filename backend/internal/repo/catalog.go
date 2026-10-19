@@ -123,11 +123,14 @@ const (
 	CatalogCountList CatalogMode = "countlist"
 )
 
-func catalogPage[T schema.Tabler](ctx context.Context, db *gorm.DB, q query.Query, mode CatalogMode, source func(*gorm.DB) *gorm.DB) (*response.PageResult[T], error) {
+func catalogPage[T schema.Tabler](ctx context.Context, db *gorm.DB, q query.Query, mode CatalogMode, source func(*gorm.DB) *gorm.DB, omitJSONTags ...string) (*response.PageResult[T], error) {
 	var row T
 	columns := query.CamelToSnakeFromStruct(row)
 	delete(columns, "definition")
 	delete(columns, "deletedAt")
+	for _, tag := range omitJSONTags {
+		delete(columns, tag)
+	}
 	if err := validateQuery(q, columns); err != nil {
 		return nil, err
 	}

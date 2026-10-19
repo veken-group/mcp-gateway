@@ -27,10 +27,21 @@ pnpm dev
 3. 可先测试连接，再保存。注册后自动同步上游公开的工具。
 4. 在「MCP Server」点击工具数量或行首展开按钮，查看工具列表、定义和参数，并控制工具启停。
 5. 客户端连接 `http://127.0.0.1:5178/mcp`，或直接连接后端 `http://127.0.0.1:18080/mcp`。
+6. 需要按场景收敛工具时，在「虚拟 MCP」创建入口，选择来源 Server 与工具，客户端连接 `.../mcp/{slug}`。
 
 后台的「接入指南」会展示当前访问地址对应的配置和请求示例。
 
-前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「同步记录」和「接入指南」，分别位于 `/servers`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、健康和同步记录页签；Tools、健康事件和同步记录使用分页表格，支持刷新与查询，首次访问才加载。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务支持批量删除，两个目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+前端直接使用 veken-dsh 同款 `ProLayoutDefault`、`ProTablePage`、`ProFormSaveModalTemplate` 和 `useApi`，沿用 sky/zinc 主题、维科标识、侧边栏与主题设置。侧栏提供「MCP Server」、「虚拟 MCP」、「同步记录」和「接入指南」，分别位于 `/servers`、`/virtual-mcps`、`/sync-records`、`/connect`。Server 行展开区包含基本信息、Tools、健康和同步记录页签；虚拟 MCP 行展开区包含基本信息、工具、接入配置和调用记录页签。虚拟 MCP 编辑支持跨 Server 勾选工具、全选/全不选/反选与失效项保留。工具表格将启停开关置于首列，描述截断后可悬停查看，旧列配置自动迁移并保留分页、筛选与宽度；查询始终限定当前 Server；原 `/tools` 地址保留全局目录兼容访问。首页自动跳转至 MCP Server。表格自带查询、排序、列显隐/固定/拖拽、行菜单、勾选和分页；服务与虚拟 MCP 支持批量删除，各目录均可导出 Excel。筛选、排序、分页和导出查询都由后端数据库执行。
+
+## 虚拟 MCP
+
+「虚拟 MCP」把一个或多个 MCP Server 的工具组合成命名入口 `/mcp/{slug}`。管理界面先选择来源 Server，再显式勾选工具；全选只包含当前目录，未来新增工具需手动勾选。管理 API 另外支持 `all` 规则，可自动纳入新增工具。工具名继续沿用 `namespace__tool`，与统一 `/mcp` 完全一致，客户端切换入口时无需改工具名。
+
+- 入口 slug 创建后可读但不可修改；留空由名称派生，纯中文名称需要手动填写。
+- 停用入口返回 403，未知入口返回 404，空组合返回 200 与空工具列表；不会回退到 `/mcp`。
+- 来源 Server 被删除、工具被上游删除或停用时，配置保留并显示失效/停用；其他有效来源继续服务。
+- 调用时重新校验成员关系与启停状态，组合外工具即使猜中名称也无法调用。
+- 虚拟 MCP 当前不是权限边界：网关没有认证，任何接入者都能调用任何启用入口。
 
 ## 同步记录
 
@@ -66,7 +77,7 @@ Server 管理提供独立健康状态、按需加载的健康页签、手动检�
 
 ## 工具调用记录与 OTel
 
-工具调用默认保存到 `mcp_tool_call_records`，同时向 stdout 输出一条 JSON 完成日志。后台的「调用记录」及 Server 内页签支持筛选、分页和按需加载详情。结果区分成功、工具错误、网关错误、超时、取消和中断；`isError=true` 不计为成功。记录默认保留 30 天，参数与结果默认不保存。
+工具调用默认保存到 `mcp_tool_call_records`，同时向 stdout 输出一条 JSON 完成日志。后台的「调用记录」及 Server 内页签支持筛选、分页和按需加载详情；虚拟 MCP 调用额外保存 `virtual_mcp_id/name/slug` 快照，并可按入口筛选。结果区分成功、工具错误、网关错误、超时、取消和中断；`isError=true` 不计为成功。记录默认保留 30 天，参数与结果默认不保存。Logs、Metrics、Traces 统一带 `entry.type=unified|virtual`，虚拟入口再带 `virtual_mcp.id/slug/name`；指标不使用客户端传入的任意 slug。
 
 不配置 OTel 也可正常使用上述功能。启用 `[telemetry] enabled=true` 后，按信号开关导出 traces、logs、metrics。示例（Collector 地址按部署环境填写）：
 
@@ -109,8 +120,17 @@ sampler-arg = 1.0
 | `POST /api/v1/servers/batch-delete`                 | 事务批量删除，body 为 `{ids: [...]}`  |
 | `PUT /api/v1/servers/{id}/enabled`                  | 服务启停，body 为 `{enabled: true}`   |
 | `PUT /api/v1/tools/{id}/enabled`                    | 工具启停，body 为 `{enabled: true}`   |
+| `POST /api/v1/virtual-mcps/countlist`、`/list`、`/count` | 虚拟 MCP 分页列表、列表、数量         |
+| `POST /api/v1/virtual-mcps`                         | 创建虚拟 MCP，body 含名称、来源与工具 |
+| `PUT /api/v1/virtual-mcps`                          | 更新虚拟 MCP，body 含 id 与 version   |
+| `POST /api/v1/virtual-mcps/batch-delete`            | 事务批量删除，body 为 `{ids: [...]}`  |
+| `PUT /api/v1/virtual-mcps/{id}/enabled`             | 入口启停，body 为 `{enabled: true}`   |
+| `GET /api/v1/virtual-mcps/{id}`                     | 入口详情、来源、失效项与计数          |
+| `GET /api/v1/virtual-mcps/options`                  | 编辑器可选的 Server 与工具            |
+| `POST /api/v1/virtual-mcps/preview`                 | 保存前预览有效工具与失效项            |
+| `POST /api/v1/virtual-mcps/{id}/tools/countlist`、`/list`、`/count` | 入口工具表，含停用项与可用状态 |
 
-同步记录通过 `POST /api/v1/sync-records/countlist`、`/list`、`/count` 查询，支持按 `serverId`、触发来源、状态和开始时间筛选。
+同步记录通过 `POST /api/v1/sync-records/countlist`、`/list`、`/count` 查询，支持按 `serverId`、触发来源、状态和开始时间筛选。虚拟 MCP 的 `slug`、计数与失效项由后端计算，计数列不参与动态排序/筛选。
 
 健康快照通过 `GET /api/v1/servers/{id}/health` 查询，`POST /api/v1/servers/{id}/health-check` 发起或共享手动检查。健康事件通过 `POST /api/v1/health-events/countlist`、`/list`、`/count` 查询。手动检查返回 HTTP 200 时仍需读取 `data.checkOutcome` 判断上游检查是否成功。
 
@@ -121,12 +141,13 @@ sampler-arg = 1.0
 本版支持 **MCP 2026-07-28** 的 Streamable HTTP，通过官方 Go SDK v1.8.0 实现：
 
 - `server/discover`、`tools/list`、`tools/call`。
+- 统一入口 `/mcp` 与虚拟入口 `/mcp/{slug}` 都使用 2026-07-28 和同一套 Streamable HTTP 行为；虚拟入口只改变可见工具范围，不改变协议。
 - 使用每次请求的 `_meta`、`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name`，不需要旧版 `initialize` 握手。
 - 接收上游 JSON 和请求级 SSE 响应，支持工具分页同步、结构化输出和工具错误。
 - 工具 `x-mcp-header` 参数由 SDK 在网关入口校验，再转发到上游。
-- 对外入口使用 2026-07-28；上游 Streamable HTTP 自动协商 2026-07-28、2025-11-25、2025-06-18 或 2025-03-26，由官方 SDK 处理初始化和会话差异。后台连接测试与服务列表显示实际协商版本。
+- 对上游 Streamable HTTP 自动协商 2026-07-28、2025-11-25、2025-06-18 或 2025-03-26，由官方 SDK 处理初始化和会话差异。后台连接测试与服务列表显示实际协商版本。
 
-本期聚焦工具聚合，不聚合 Resources、Prompts，也不提供 stdio、本地进程管理、跨网关 sampling / elicitation、Tasks 或订阅能力。使用旧版协议的客户端需要先升级；客户端配置中的 `url` 字段格式应以各客户端文档为准。
+本期聚焦工具聚合，不聚合 Resources、Prompts，也不提供 stdio、本地进程管理、跨网关 sampling / elicitation、Tasks 或订阅能力。虚拟入口只组合 Tools，不提供调用方级授权。使用旧版协议的客户端需要先升级；客户端配置中的 `url` 字段格式应以各客户端文档为准。
 
 协议参考：[2026-07-28 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)、[Streamable HTTP 规范](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/transports/streamable-http.mdx)。
 
@@ -168,7 +189,7 @@ pnpm wire
 
 直接运行构建产物与使用 `pnpm dev` 的工作目录不同。如需复用开发数据，设置 `GATEWAY_DB="$PWD/backend/.data/gateway.db"`。若改变后端端口，同时修改或配置前端开发代理目标。
 
-当前按首期约定不提供登录、API Key 或授权；所有接入者都能管理服务并调用已启用工具。上游固定凭证保存在 SQLite 中，仅供本地或受控内网试用；接口不会回显已保存的请求头。请求头编辑留空表示保留，勾选清除表示删除。
+当前按首期约定不提供登录、API Key 或授权；所有接入者都能管理服务并调用已启用工具。虚拟 MCP 只收敛工具范围，不是权限边界。上游固定凭证保存在 SQLite 中，仅供本地或受控内网试用；接口不会回显已保存的请求头。请求头编辑留空表示保留，勾选清除表示删除。
 
 ## 目录与设计
 
@@ -179,19 +200,20 @@ backend/
   cmd/wire_gen.go   Wire 生成的装配与清理
   configs/          TOML 默认配置与示例
   internal/base/    配置 Provider、日志、数据库、HTTP Server
-  internal/model/   infra Base 实体与请求 DTO
-  internal/repo/    GORM / SQLite，组合 infra 泛型 Repo
-  internal/service/ 注册、同步、健康调度与状态观测、调用路由
-  internal/handler/ 管理 API 与 MCP HTTP 接入
+  internal/model/   infra Base 实体、虚拟 MCP 与请求 DTO
+  internal/repo/    GORM / SQLite，组合 infra 泛型 Repo、虚拟 MCP 解析
+  internal/service/ 注册、同步、健康调度、调用路由与虚拟 MCP 校验
+  internal/handler/ 管理 API 与 MCP HTTP 接入（统一入口和虚拟入口）
   internal/router/  Chi 路由
 frontend/
   app/layouts/      ProLayoutDefault 原生布局（无认证环境页脚）
   app/constants/    静态菜单定义
   app/plugins/      菜单初始化
-  app/components/server/  Server 详情、页签表格与保存弹窗
-  app/components/health/  健康状态徽标
-  app/components/tool/    工具定义弹窗
-  app/pages/        MCP Server、工具目录兼容页、接入指南
+  app/components/server/      Server 详情、页签表格与保存弹窗
+  app/components/virtualMcp/  虚拟 MCP 列表、编辑、详情与接入配置
+  app/components/health/      健康状态徽标
+  app/components/tool/        工具定义弹窗
+  app/pages/        MCP Server、虚拟 MCP、工具目录兼容页、接入指南
   app/composables/         管理 API 与表格列定义
   app/composables/server/  行菜单和详情页共享的检查、同步操作
 scripts/dev.mjs     本地进程启动与退出
@@ -203,11 +225,11 @@ scripts/dev.mjs     本地进程启动与退出
 
 每次调用重新检查启停状态，通过官方 SDK 创建短时上游连接并发起调用；连接、同步和执行均有超时，客户端取消会传播至上游。当前优先正确性，不包含连接池、多实例配置协调和高可用调度。
 
-命名空间创建后不可修改。常见工具名为 `namespace__name`；特殊字符使用 UTF-8 十六进制编码，超长名称使用 SHA-256 摘要，避免名称映射冲突。Toolset 是未来可按场景挑选并组合多个来源工具的独立实体，本期未实现。
+命名空间创建后不可修改。常见工具名为 `namespace__name`；特殊字符使用 UTF-8 十六进制编码，超长名称使用 SHA-256 摘要，避免名称映射冲突。虚拟 MCP 复用同一工具名，并按 `server_id + 上游工具名` 保存选择，因此工具删除再出现时可以恢复匹配；Server 删除后旧来源保持失效，不会误绑新 Server。
 
 使用发布版 `v-nuxt-ui 0.3.33`，直接复用其 footer 插槽、`toolbarPortal` / `toolbarVisible` 和模态查询按钮修复，不再使用本地路径依赖或补丁。`pnpm-workspace.yaml` 补充该版本运行时导入但尚未声明的 Vue Flow 依赖。
 
-功能模块设计见 [文档目录](docs/README.md)，包括健康检测与恢复、Toolsets / Virtual MCP 和工具调用记录。管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
+功能模块设计见 [文档目录](docs/README.md)，包括健康检测与恢复、[虚拟 MCP](docs/virtual-mcp.md) 和工具调用记录。管理交互的参考与取舍见 [MCP 管理设计](docs/mcp-console-design.md)。
 
 ## MCP 分析看板
 

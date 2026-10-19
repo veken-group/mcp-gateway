@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +26,6 @@ import (
 var (
 	namespacePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-	toolNamePattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
 var ErrNotFound = errors.New("记录不存在")
@@ -233,17 +230,7 @@ func (s *Gateway) Sync(ctx context.Context, id uint) (*model.Server, error) {
 }
 
 func GatewayName(namespace, name string) string {
-	// Plain names remain readable; other names use an injective UTF-8 hex encoding.
-	encoded := name
-	if !toolNamePattern.MatchString(name) || strings.HasPrefix(name, "u_") || strings.HasPrefix(name, "h_") {
-		encoded = "u_" + hex.EncodeToString([]byte(name))
-	}
-	result := namespace + "__" + encoded
-	if len(result) > 128 {
-		sum := sha256.Sum256([]byte(name))
-		result = namespace + "__h_" + hex.EncodeToString(sum[:])
-	}
-	return result
+	return model.GatewayName(namespace, name)
 }
 func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int, string, error) {
 	if err := validateInput(&in); err != nil {
@@ -355,38 +342,44 @@ func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
 			if err != nil || !server.Enabled || !current.Enabled {
 				return nil, errors.New("工具或所属 Server 已停用")
 			}
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			var forwarded http.Header
-			if request.Extra != nil {
-				forwarded = request.Extra.Header
-			}
-			s.Calls.Route(ctx, &current, server)
-			connectStart := time.Now()
-			connectCtx, connectSpan := s.Calls.Phase(ctx, "mcp.upstream.connect")
-			session, err := mcpclient.Connect(connectCtx, server, forwarded)
-			observation.EndPhase(connectSpan, err)
-			if err != nil {
-				s.Calls.ConnectFailed(ctx, time.Since(connectStart))
-				return nil, err
-			}
-			defer session.Close()
-			s.Calls.Connected(ctx, time.Since(connectStart))
-			trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
-			callCtx, span := s.Calls.Upstream(ctx, current.Name)
-			meta := propagation.MapCarrier{}
-			propagation.TraceContext{}.Inject(callCtx, meta)
-			requestMeta := mcp.Meta{}
-			for key, value := range meta {
-				requestMeta[key] = value
-			}
-			executeStart := time.Now()
-			result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{Name: current.Name, Arguments: request.Params.Arguments, Meta: requestMeta})
-			s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
-			observation.EndUpstream(span, result, callErr)
-			return result, callErr
+			return s.routeToolCall(ctx, request, current, server)
 		})
 	}
 	gateway.AddReceivingMiddleware(s.Calls.Middleware)
 	return gateway, nil
+}
+
+// routeToolCall owns the shared upstream connection and call path for both the
+// unified and virtual endpoints. Callers must validate enabled/membership first.
+func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolRequest, tool model.Tool, server *model.Server) (*mcp.CallToolResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var forwarded http.Header
+	if request.Extra != nil {
+		forwarded = request.Extra.Header
+	}
+	s.Calls.Route(ctx, &tool, server)
+	connectStart := time.Now()
+	connectCtx, connectSpan := s.Calls.Phase(ctx, "mcp.upstream.connect")
+	session, err := mcpclient.Connect(connectCtx, server, forwarded)
+	observation.EndPhase(connectSpan, err)
+	if err != nil {
+		s.Calls.ConnectFailed(ctx, time.Since(connectStart))
+		return nil, err
+	}
+	defer session.Close()
+	s.Calls.Connected(ctx, time.Since(connectStart))
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
+	callCtx, span := s.Calls.Upstream(ctx, tool.Name)
+	meta := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(callCtx, meta)
+	requestMeta := mcp.Meta{}
+	for key, value := range meta {
+		requestMeta[key] = value
+	}
+	executeStart := time.Now()
+	result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{Name: tool.Name, Arguments: request.Params.Arguments, Meta: requestMeta})
+	s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
+	observation.EndUpstream(span, result, callErr)
+	return result, callErr
 }

@@ -1,33 +1,18 @@
 <script setup lang="ts">
+import type { VirtualMCP } from "~/types/virtualMcp";
+
 const toast = useToast();
+const origin = ref("http://127.0.0.1:18080");
 const endpoint = ref("http://127.0.0.1:18080/mcp");
+const virtualMcps = ref<VirtualMCP[]>([]);
+const loadingVirtualMcps = ref(true);
 onMounted(() => {
-  endpoint.value = `${location.origin}/mcp`;
+  origin.value = location.origin;
+  endpoint.value = `${origin.value}/mcp`;
 });
-const config = computed(() =>
-  JSON.stringify({ mcpServers: { veken: { url: endpoint.value } } }, null, 2),
-);
-const requestBody = {
-  jsonrpc: "2.0",
-  id: 1,
-  method: "tools/list",
-  params: {
-    _meta: {
-      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-      "io.modelcontextprotocol/clientCapabilities": {},
-    },
-  },
-};
-const discover = computed(() =>
-  [
-    `curl '${endpoint.value}'`,
-    "  -H 'Content-Type: application/json'",
-    "  -H 'Accept: application/json, text/event-stream'",
-    "  -H 'MCP-Protocol-Version: 2026-07-28'",
-    "  -H 'Mcp-Method: tools/list'",
-    `  -d '${JSON.stringify(requestBody)}'`,
-  ].join(" \\\n"),
-);
+function virtualEndpoint(slug: string) {
+  return `${origin.value}/mcp/${slug}`;
+}
 async function copy(value: string) {
   try {
     await navigator.clipboard.writeText(value);
@@ -36,85 +21,95 @@ async function copy(value: string) {
     toast.add({ title: "复制失败，请手动复制", color: "error" });
   }
 }
+onMounted(async () => {
+  try {
+    const { data } = await useVirtualMcpApi().list({
+      pagination: { pageNum: 0, pageSize: 0 },
+    });
+    if (!data.value.error)
+      virtualMcps.value = (data.value.data?.list || []).filter(
+        (entry) => entry.enabled,
+      );
+  } catch {
+    // 接入指南不因入口列表加载失败而不可用。
+  } finally {
+    loadingVirtualMcps.value = false;
+  }
+});
 </script>
 
 <template>
   <GatewayPage
     title="接入指南"
     icon="i-lucide-plug-zap"
-    description="AI 客户端只需配置一个 MCP 地址，即可使用所有已启用的工具。"
+    description="统一入口暴露所有已启用的工具；虚拟 MCP 入口按业务场景组合工具，二者都通过 Streamable HTTP 接入。"
   >
     <div class="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div class="min-w-0 space-y-6">
-        <UCard
-          ><template #header
-            ><h2 class="text-sm font-semibold">统一接入地址</h2></template
-          >
-          <div class="flex min-w-0 items-center justify-between gap-3">
-            <code class="break-all text-sm text-primary">{{ endpoint }}</code
-            ><UButton
-              icon="i-lucide-copy"
-              color="neutral"
-              variant="ghost"
-              aria-label="复制网关地址"
-              @click="copy(endpoint)"
-            />
-          </div>
-          <p class="mt-3 text-xs text-muted">
-            使用 Streamable HTTP。远程客户端需替换为可访问的域名或 IP。
-          </p></UCard
-        >
-        <UCard
-          ><template #header
-            ><h2 class="text-sm font-semibold">客户端配置</h2></template
-          >
-          <div class="code-heading">
-            <span class="text-muted">JSON 配置示例</span
-            ><UButton
-              icon="i-lucide-copy"
-              color="neutral"
-              variant="ghost"
-              aria-label="复制客户端配置"
-              @click="copy(config)"
-            />
-          </div>
-          <pre class="schema-code">{{ config }}</pre>
-          <p class="mt-3 text-xs text-muted">
-            客户端需支持 MCP 2026-07-28，配置字段以客户端文档为准。上游
-            Streamable HTTP 服务自动协商 2026-07-28、2025-11-25、2025-06-18 或
-            2025-03-26。
-          </p></UCard
-        >
-        <UCard
-          ><template #header
-            ><h2 class="text-sm font-semibold">验证工具发现</h2></template
-          >
-          <div class="code-heading">
-            <span class="text-muted">tools/list 请求</span
-            ><UButton
-              icon="i-lucide-copy"
-              color="neutral"
-              variant="ghost"
-              aria-label="复制发现工具请求"
-              @click="copy(discover)"
-            />
-          </div>
-          <pre class="schema-code">{{ discover }}</pre>
-          <p class="mt-3 text-xs text-muted">
-            工具名称包含来源命名空间，例如 demo__echo。
-          </p></UCard
-        >
+        <McpConnectCard :endpoint="endpoint" />
       </div>
       <div class="min-w-0 space-y-4">
-        <UCard
-          ><template #header
-            ><h2 class="flex items-center gap-2 text-sm font-semibold">
+        <UCard>
+          <template #header>
+            <h2 class="flex items-center gap-2 text-sm font-semibold">
+              <UIcon name="i-lucide-boxes" class="text-primary" />虚拟 MCP 入口
+            </h2>
+          </template>
+          <p class="text-sm text-muted">
+            按业务场景组合工具后的独立入口，客户端只会看到入口内的工具。
+          </p>
+          <p v-if="loadingVirtualMcps" class="mt-4 text-sm text-muted">
+            加载中…
+          </p>
+          <p v-else-if="!virtualMcps.length" class="mt-4 text-sm text-muted">
+            暂无启用的虚拟 MCP 入口。
+          </p>
+          <ul v-else class="mt-4 space-y-3">
+            <li
+              v-for="entry in virtualMcps"
+              :key="entry.id"
+              class="min-w-0 rounded-md border border-default p-3"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-sm font-medium">{{ entry.name }}</span>
+                <span class="shrink-0 text-xs text-muted"
+                  >{{ entry.effectiveToolCount }} 个工具</span
+                >
+              </div>
+              <div class="mt-2 flex min-w-0 items-center justify-between gap-2">
+                <code class="break-all text-xs text-primary">{{
+                  virtualEndpoint(entry.slug)
+                }}</code>
+                <UButton
+                  icon="i-lucide-copy"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :aria-label="`复制 ${entry.name} 入口地址`"
+                  @click="copy(virtualEndpoint(entry.slug))"
+                />
+              </div>
+            </li>
+          </ul>
+          <template #footer>
+            <UButton
+              to="/virtual-mcps"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-boxes"
+              >管理虚拟 MCP</UButton
+            >
+          </template>
+        </UCard>
+        <UCard>
+          <template #header>
+            <h2 class="flex items-center gap-2 text-sm font-semibold">
               <UIcon
                 name="i-lucide-flask-conical"
                 class="text-primary"
               />演示服务
-            </h2></template
-          >
+            </h2>
+          </template>
           <p class="text-sm text-muted">
             本地开发同时启动演示 Server，提供 echo 和 add 两个工具。
           </p>
@@ -134,16 +129,16 @@ async function copy(value: string) {
               </dd>
             </div>
           </dl>
-          <template #footer
-            ><UButton
+          <template #footer>
+            <UButton
               to="/servers"
               color="neutral"
               variant="outline"
               icon="i-lucide-server"
               >前往 MCP Server</UButton
-            ></template
-          ></UCard
-        >
+            >
+          </template>
+        </UCard>
         <UAlert
           color="neutral"
           variant="subtle"

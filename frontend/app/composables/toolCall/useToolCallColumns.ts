@@ -1,11 +1,16 @@
-import { UBadge, UButton, UTooltip } from "#components";
+import { UBadge, UButton, UIcon, UTooltip } from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { ToolCall } from "~/types/toolCall";
 
 export function useToolCallColumns({
   includeServer = false,
+  includeEntry = false,
   expandable = true,
-}: { includeServer?: boolean; expandable?: boolean } = {}) {
+}: {
+  includeServer?: boolean;
+  includeEntry?: boolean;
+  expandable?: boolean;
+} = {}) {
   const columns: VColumn<ToolCall>[] = [
     {
       accessorKey: "startedAt",
@@ -121,5 +126,50 @@ export function useToolCallColumns({
         filterOption: { type: "input-number" },
       },
     );
+  if (includeEntry)
+    columns.splice(includeServer ? 4 : 2, 0, {
+      accessorKey: "virtualMcpName",
+      header: "入口",
+      filterOption: { type: "input" },
+      cell: ({ row }) => {
+        const isVirtual = row.original.virtualMcpId > 0;
+        const label = isVirtual
+          ? row.original.virtualMcpName || "虚拟 MCP"
+          : "统一入口";
+        return h(
+          UTooltip,
+          {
+            text: isVirtual
+              ? row.original.virtualMcpSlug
+                ? `虚拟 MCP · ${row.original.virtualMcpSlug}`
+                : "虚拟 MCP 入口"
+              : "统一入口 /mcp",
+          },
+          () =>
+            h(
+              "span",
+              {
+                class: isVirtual
+                  ? "inline-flex items-center gap-1.5"
+                  : "inline-flex items-center gap-1.5 text-muted",
+              },
+              [
+                h(UIcon, {
+                  name: isVirtual ? "i-lucide-boxes" : "i-lucide-network",
+                  class: "size-3.5 shrink-0",
+                }),
+                h("span", null, label),
+              ],
+            ),
+        );
+      },
+    });
+  if (includeEntry)
+    columns.splice(includeServer ? 5 : 3, 0, {
+      accessorKey: "virtualMcpId",
+      header: "入口 ID",
+      initHide: true,
+      filterOption: { type: "input-number" },
+    });
   return columns;
 }

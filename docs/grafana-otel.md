@@ -80,9 +80,9 @@ veken_mcp_telemetry_checks_total
 
 | 信号    | 内容                                                                                          | 关联与边界                                                                       |
 | ------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Logs    | `mcp.tool_call.completed`，调用 ID、Server、工具、状态、耗时、阶段及错误分类                  | OTel 原生 trace/span 关联；参数和返回正文仍保存在本地调用记录，不自动外发        |
-| Traces  | 入站工具调用、上游工具调用、父子关系、耗时、错误与工具属性                                    | 采样会影响能否在 Tempo 找到；有 Trace ID 不等于一定已采样或成功落库              |
-| Metrics | 调用计数 `veken.mcp.tool.calls`、耗时分布 `mcp.server.operation.duration`、观测失败与丢弃计数 | 标签按 Server ID、已识别工具和状态聚合，不将调用 ID、Trace ID 或正文作为指标标签 |
+| Logs    | `mcp.tool_call.completed`，调用 ID、Server、工具、状态、耗时、阶段及错误分类；`entry_type` 与 `virtual_mcp_*` 标识入口 | OTel 原生 trace/span 关联；参数和返回正文仍保存在本地调用记录，不自动外发        |
+| Traces  | 入站工具调用、上游工具调用、父子关系、耗时、错误与工具属性；HTTP/tool Span 带 `entry.type` 与 `virtual_mcp.*` | 采样会影响能否在 Tempo 找到；有 Trace ID 不等于一定已采样或成功落库              |
+| Metrics | 调用计数 `veken.mcp.tool.calls`、耗时分布 `mcp.server.operation.duration`、观测失败与丢弃计数 | 标签按 Server ID、已识别工具、状态、`entry_type` 与虚拟入口聚合，不将调用 ID、Trace ID 或正文作为指标标签 |
 
 工具完成、同步、健康、HTTP 和数据库诊断事件共用结构化日志输出，覆盖范围见下文。应用原有 Zap 启动/运行诊断仍由原日志系统输出。若采集 stdout，同一事件应选择 OTLP 或 stdout 一条路径，避免重复入库；`[tool-call-log].stdout-enabled` 可独立控制本地 JSON 输出。
 
@@ -162,7 +162,7 @@ GORM 回调不覆盖绕过 GORM 的原生 `database/sql` 调用、事务 commit/
 
 | 名称                                                                                                                                          | 用途                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `veken_mcp_tool_calls_total`                                                                                                                  | 按 Server、命名空间、Tool、status、error_type 聚合调用 |
+| `veken_mcp_tool_calls_total`                                                                                                                  | 按 Server、命名空间、Tool、status、error_type、entry_type、virtual_mcp 聚合调用 |
 | `mcp_server_operation_duration_seconds_{bucket,sum,count}`                                                                                    | 工具总延迟，保留原名称兼容                             |
 | `veken_mcp_tool_stage_duration_seconds_{bucket,sum,count}`                                                                                    | `phase=connect/execute` 的阶段延迟                     |
 | `veken_mcp_tool_active`                                                                                                                       | 正在执行的调用数量                                     |
@@ -201,9 +201,30 @@ histogram_quantile(0.95,
 sum by (veken_mcp_server_id) (
   increase(veken_mcp_server_operations_total{operation="health_check",status!="success"}[1h])
 )
+
+# 统一入口与虚拟入口的调用量对比
+sum by (veken_mcp_entry_type) (
+  rate(veken_mcp_tool_calls_total{job="veken/veken-mcp-gateway"}[5m])
+)
+
+# 各虚拟 MCP 的调用量（统一入口没有 virtual_mcp 标签）
+sum by (veken_mcp_virtual_mcp_slug) (
+  rate(veken_mcp_tool_calls_total{job="veken/veken-mcp-gateway",veken_mcp_entry_type="virtual"}[5m])
+)
+
+# 单个虚拟 MCP 的 P95 总耗时（秒）
+histogram_quantile(0.95,
+  sum by (le, veken_mcp_virtual_mcp_slug) (
+    rate(mcp_server_operation_duration_seconds_bucket{job="veken/veken-mcp-gateway",veken_mcp_entry_type="virtual"}[5m])
+  )
+)
 ```
 
+`entry_type` 只有 `unified` / `virtual` 两个值。`virtual_mcp.id`、`virtual_mcp.slug` 只来自后台配置，不使用客户端传入的任意 slug；统一入口不写这两个标签。HTTP 指标仍用 `http.route=/mcp/{slug}` 模板，不加入口 slug，避免基数膨胀。
+
 Loki 查询全部网关事件：`{service_name="veken-mcp-gateway"}`。按 `mcp.tool_call.completed`、`mcp.server.sync.completed`、`mcp.server.health_check.completed`、`mcp.server.health.changed`、`db.operation.completed` 或 `http.request.completed` 过滤。Trace ID 可与后台调用记录关联，再在 Tempo Explore 打开；这不依赖新版 Traces Drilldown 统计查询。
+
+按虚拟入口筛选调用日志：`{service_name="veken-mcp-gateway"} | json | virtual_mcp_slug="frontend"`。统一入口的 `virtual_mcp_id=0`、`virtual_mcp_slug=""`；`entry_type` 为 `unified` 或 `virtual`。未知或停用入口的 HTTP 4xx 日志额外带 `veken.mcp.virtual_mcp.requested_slug`，只用于排查，不进入业务调用指标。
 
 实例默认生成独立 `service.instance.id`，避免多个网关进程的累计指标互相覆盖；显式 TOML 资源属性或 OTel 资源环境设置可覆盖。Prometheus 中映射为 `instance`，多副本应使用 sum 聚合。
 

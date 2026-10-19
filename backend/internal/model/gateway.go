@@ -1,12 +1,33 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	infraModel "github.com/ronannnn/infra/model"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 )
 
 const ProtocolVersion = "2026-07-28"
+
+var gatewayToolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// GatewayName keeps tool names stable across the unified and virtual endpoints.
+// Plain names remain readable; other names use an injective UTF-8 hex encoding.
+func GatewayName(namespace, name string) string {
+	encoded := name
+	if !gatewayToolNamePattern.MatchString(name) || strings.HasPrefix(name, "u_") || strings.HasPrefix(name, "h_") {
+		encoded = "u_" + hex.EncodeToString([]byte(name))
+	}
+	result := namespace + "__" + encoded
+	if len(result) > 128 {
+		sum := sha256.Sum256([]byte(name))
+		result = namespace + "__h_" + hex.EncodeToString(sum[:])
+	}
+	return result
+}
 
 type Server struct {
 	infraModel.Base

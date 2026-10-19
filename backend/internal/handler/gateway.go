@@ -46,12 +46,22 @@ func (h *Gateway) fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	message := "操作失败，请稍后重试"
 	var ve service.ValidationError
+	var ce service.ConflictError
 	var qe repo.QueryError
 	switch {
 	case errors.Is(err, service.ErrNotFound):
 		status = 404
 		message = err.Error()
+	case errors.Is(err, service.ErrVirtualMCPNotFound):
+		status = 404
+		message = err.Error()
 	case errors.Is(err, service.ErrConflict):
+		status = 409
+		message = err.Error()
+	case errors.Is(err, service.ErrVirtualMCPDisabled):
+		status = 403
+		message = err.Error()
+	case errors.As(err, &ce):
 		status = 409
 		message = err.Error()
 	case errors.As(err, &ve):
@@ -254,9 +264,22 @@ func (h *Gateway) Tools(w http.ResponseWriter, r *http.Request) {
 func (h *Gateway) MCP(w http.ResponseWriter, r *http.Request) {
 	h.Service.Calls.HTTP(http.HandlerFunc(h.serveMCP)).ServeHTTP(w, r)
 }
-func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
+
+// checkProtocol writes the MCP protocol error and returns false when unsupported.
+func (h *Gateway) checkProtocol(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method == http.MethodPost && r.Header.Get("MCP-Protocol-Version") != model.ProtocolVersion {
 		Write(w, 400, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": mcp.CodeUnsupportedProtocolVersion, "message": "Unsupported protocol version", "data": map[string]any{"supported": []string{model.ProtocolVersion}, "requested": r.Header.Get("MCP-Protocol-Version")}}})
+		return false
+	}
+	return true
+}
+
+func (h *Gateway) streamMCP(w http.ResponseWriter, r *http.Request, server *mcp.Server) {
+	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true}).ServeHTTP(w, r)
+}
+
+func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
+	if !h.checkProtocol(w, r) {
 		return
 	}
 	server, err := h.Service.MCPServer(r.Context())
@@ -264,5 +287,5 @@ func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true}).ServeHTTP(w, r)
+	h.streamMCP(w, r, server)
 }

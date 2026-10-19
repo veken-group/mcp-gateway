@@ -4,6 +4,10 @@ export interface ToolCall {
   serverId: number;
   serverName: string;
   namespace: string;
+  // 入口快照：统一入口的 virtualMcpId 为 0，虚拟入口保留当时的 id/名称/slug。
+  virtualMcpId: number;
+  virtualMcpName: string;
+  virtualMcpSlug: string;
   gatewayToolName: string;
   upstreamToolName: string;
   startedAt: string;

@@ -4,7 +4,7 @@
 
 ## 目标与记录边界
 
-记录 AI 经过网关执行工具的目标、时间、结果和错误，支持排查失败、慢调用与 Toolset 路由问题。
+记录 AI 经过网关执行工具的目标、时间、结果和错误，支持排查失败、慢调用与虚拟 MCP 路由问题。
 
 现有同步记录回答“工具目录是否更新”，本模块回答“工具实际调用发生了什么”。两者使用独立数据表和后台入口；健康检查、目录发现、`tools/list` 等协议操作不计入业务工具调用量。
 
@@ -109,17 +109,19 @@ MCP / GenAI 语义约定目前为 Development，属性映射集中在单独适�
 
 Trace 建议 ParentBased + 比例采样，首版可默认 100% 便于验证，生产按量调整。若要求“所有错误 Trace 都保留”，头部概率采样无法保证，应让 SDK 发送全部候选 Span，再由 Collector 做尾采样；数据库失败记录不依赖此策略。指标只使用受控的工具/Server 标识、方法和结果类别等维度，不放调用 ID、Trace ID、参数、用户文本或任意未知工具名。
 
+虚拟 MCP 入口在 Logs、Metrics、Traces 中统一增加 `entry.type=unified|virtual`；虚拟入口再增加 `virtual_mcp.id`、`virtual_mcp.slug`，Trace 与日志额外带 `virtual_mcp.name`。指标维度只来自后台配置的入口，不使用客户端传入的任意 slug；统一入口不写 `virtual_mcp.*`。
+
 OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时采集 stdout 又接收应用直发 OTLP logs，会产生双份日志；部署时为调用日志选择一种远端采集路径，应用仍可保留本地 stdout。该选择不影响 traces 或数据库记录。
 
 ## 数据模型与结果分类
 
-已新增 `mcp_tool_call_records`，保留 Server、工具和 Toolset 名称快照，避免实体改名或删除后历史不可读。
+已新增 `mcp_tool_call_records`，保留 Server、工具和虚拟 MCP 名称快照，避免实体改名或删除后历史不可读。入口字段为 `virtual_mcp_id`、`virtual_mcp_name`、`virtual_mcp_slug`；统一入口为 `0` 和空字符串。已建立 `(virtual_mcp_id, started_at)` 复合索引。
 
 | 类别     | 建议字段                                                                     |
 | -------- | ---------------------------------------------------------------------------- |
 | 标识     | 内部记录 ID、网关生成的调用 ID；JSON-RPC ID 单独保存且不作为全局唯一键       |
 | 关联     | 可选 Trace ID、Span ID、Trace 采样标志及业务关联 ID；有来源时再保存父请求 ID |
-| 入口     | 普通 MCP / Toolset、Toolset ID、slug 与名称快照                              |
+| 入口     | 统一入口 / 虚拟 MCP、`virtual_mcp_id`、slug 与名称快照                       |
 | 来源     | 客户端名称和版本、User-Agent；字段长度受限                                   |
 | 目标     | Server ID、名称与命名空间快照、上游工具名、网关工具名                        |
 | 时间     | UTC 开始及结束时间、总耗时；后续可增加连接与执行阶段耗时                     |
@@ -142,7 +144,7 @@ OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时�
 
 ## 采集与持久化
 
-建议将实际执行抽成统一调用服务，普通 `/mcp`、未来 Toolset 入口及调试入口都经过该服务，避免分别实现记录逻辑。使用 Go MCP SDK v1.8.0 的 `AddReceivingMiddleware` 包裹 `tools/call`，观察方法分派和业务回调结果；统一调用服务只补充当前目标和阶段，不能再创建第二条主记录。
+建议将实际执行抽成统一调用服务，普通 `/mcp`、虚拟 MCP 入口及调试入口都经过该服务，避免分别实现记录逻辑。使用 Go MCP SDK v1.8.0 的 `AddReceivingMiddleware` 包裹 `tools/call`，观察方法分派和业务回调结果；统一调用服务只补充当前目标和阶段，不能再创建第二条主记录。
 
 已核对 SDK `handleReceive`：方法检查和基础参数反序列化发生在接收中间件之前。额外的 HTTP 包装会为声明 tools/call 且被 SDK 提前拒绝的请求补记拒绝结果，只保存有界请求头名称，不为读取 JSON-RPC ID 重读请求体；此时追踪父级只能取 HTTP 载体。没有可识别工具方法的损坏输入不计入工具调用统计。JSON-RPC ID 若 SDK 当前钩子无法提供，保持可选，不能重新解析请求体只为补齐它。
 
@@ -163,7 +165,7 @@ OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时�
 
 启用参数记录时，按 `max-content-bytes` 限制大小并做字段脱敏，省略二进制正文；截断后明确标记。启用结果记录时，完整保存 MCP 返回对象（包含 content、structuredContent 和二进制正文），不脱敏、不截断，`max-content-bytes` 仅作用于参数。历史截断记录仍保留其标记。清理按时间分批进行，避免长事务影响 SQLite 正常调用。
 
-列表接口只返回摘要；详情接口再读取已保存的参数和结果。查询沿用现有 go-infra 分页和字段白名单，支持开始时间、Server、工具、Toolset、结果、调用 ID 及耗时筛选。建议建立时间、Server+时间、Toolset+时间等必要索引，按实际查询量再扩展。
+列表接口只返回摘要；详情接口再读取已保存的参数和结果。查询沿用现有 go-infra 分页和字段白名单，支持开始时间、Server、工具、虚拟 MCP、结果、调用 ID 及耗时筛选。已建立时间、Server+时间、Virtual MCP+时间等必要索引，按实际查询量再扩展。
 
 统计独立区分工具错误、网关错误、超时和取消。成功率明确分母，执行中记录不计入已完成成功率；P95 等耗时统计说明时间窗口与纳入状态。初版不推算 LLM Token 或费用。
 
@@ -213,7 +215,7 @@ telemetry.enabled 为总开关；信号开关只在启用后生效。默认保�
 
 ## 后台交互与验收
 
-新增全局“调用记录”菜单，并在 Server、未来 Toolset 详情中复用按来源限定的记录组件。表格支持刷新和查询；详情按需加载基本信息、参数、结果与错误。
+新增全局“调用记录”菜单，并在 Server、虚拟 MCP 详情中复用按来源/入口限定的记录组件。表格支持刷新和查询；详情按需加载基本信息、参数、结果与错误。
 
 保留已有同步记录页签，不将两类记录合并为含义模糊的操作流水。后台时间统一显示北京时间，数据以 UTC 保存。
 
@@ -231,7 +233,7 @@ telemetry.enabled 为总开关；信号开关只在启用后生效。默认保�
 - Trace 采样率为零时，本地记录数量不变；Collector 中断时业务响应和本地记录不受导出队列阻塞。
 - `isError=true` 不被记录为成功；调用方无效参数与服务端故障的 Span 状态分开验证。
 - 同时部署 stdout 采集与 OTLP logs 时，明确选择远端采集路径，避免重复计数。
-- 普通入口、Toolset 与调试调用复用同一执行及采集链路；健康探测不污染业务统计。
+- 普通入口、虚拟 MCP 与调试调用复用同一执行及采集链路；健康探测不污染业务统计。
 
 ## 后续扩展顺序
 
@@ -239,7 +241,7 @@ telemetry.enabled 为总开关；信号开关只在启用后生效。默认保�
 2. 同一入口接入 OTel tracing、上下文提取/隔离/注入及关联字段。
 3. 增加可选 OTLP logs、调用次数/耗时指标与 exporter 退出收尾，验证无 OTel 和 Collector 故障场景。
 
-上述首版已接通。后续可进一步增加分位耗时统计、失败筛选面板及 Trace 后端跳转配置。Toolsets 未来复用调用服务和记录来源字段，当前不提前实现权限、LLM 费用或异步任务全生命周期。
+上述首版已接通。后续可进一步增加分位耗时统计、失败筛选面板及 Trace 后端跳转配置。虚拟 MCP 已复用调用服务和入口快照字段，当前不提前实现权限、LLM 费用或异步任务全生命周期。
 
 ## 参考与关联
 
@@ -252,7 +254,7 @@ telemetry.enabled 为总开关；信号开关只在启用后生效。默认保�
 - [agentgateway 工具错误返回](https://agentgateway.dev/docs/standalone/latest/documentation/mcp/spec-compatibility/#tool-call-error-results)
 - [Bifrost 日志模型源码](https://github.com/maximhq/bifrost/blob/dev/framework/logstore/tables.go)
 - [Bifrost 日志插件源码](https://github.com/maximhq/bifrost/blob/dev/plugins/logging/main.go)
-- [Toolsets / Virtual MCP](mcp-toolsets.md)
+- [虚拟 MCP](virtual-mcp.md)
 - [健康检测与恢复](mcp-health-recovery.md)
 
 OTel 接入参数统一在 TOML 配置：共用 `endpoint` 是基础地址，HTTP 自动追加信号路径；`[telemetry.traces]`、`[telemetry.metrics]`、`[telemetry.logs]` 支持独立 `endpoint`（HTTP 完整路径）、`protocol` 与 `headers`。信号请求头覆盖同名共用请求头，显式配置优先于标准环境变量。资源属性以 TOML 中的值覆盖同名环境属性，`service-name` 决定服务名。地址协议错误在启动时拒绝，错误消息不回显凭证。修改配置后重启生效。

@@ -4,7 +4,7 @@
 
 | 参考                                                                                                          | 官方做法                                                                               | 当前采用                                                                                          |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [LiteLLM Toolsets](https://docs.litellm.ai/docs/mcp_toolsets)                                                 | Server 提供来源工具；Toolset 可以挑选多个 Server 的工具，形成命名集合                  | Server 与其工具保持归属关系；跨 Server 组合是独立能力，不把展开区称为 Toolset                     |
+| [LiteLLM Toolsets](https://docs.litellm.ai/docs/mcp_toolsets)                                                 | Server 提供来源工具；Toolset 可以挑选多个 Server 的工具，形成命名集合                  | Server 与其工具保持归属关系；跨 Server 组合是独立能力，不把展开区称为虚拟 MCP                     |
 | [Bifrost MCP Gateway](https://docs.getbifrost.ai/mcp/overview)                                                | 作为客户端连接上游，并作为 MCP 服务暴露聚合工具；支持按请求、客户端、虚拟 Key 过滤工具 | 继续用统一 `/mcp`，展开区管理工具总开关，并分别显示工具启用与最终可用状态；当前未实现调用方级授权 |
 | [agentgateway Virtual MCP](https://agentgateway.dev/docs/standalone/latest/integrations/mcp/servers/virtual/) | 多个目标聚合为一个虚拟 MCP，通过目标名称前缀避免工具冲突                               | 保留稳定的 Server 命名空间和 `namespace__tool` 网关名称，展开区同时显示原始名与网关名             |
 
@@ -18,4 +18,4 @@
 - 同步完成、Server 编辑或启停后刷新已展开目录，避免继续显示旧状态。
 - 工具目录从侧栏移除；原 `/tools` 地址保留为兼容的全局查看页。
 
-当前变更不添加 Toolset、虚拟 Key 或新的 MCP 传输方式；后续跨 Server 挑选和调用方授权可以在独立实体上扩展，避免改变来源目录的含义。
+本文件记录的早期变更不添加虚拟 MCP、虚拟 Key 或新的 MCP 传输方式；虚拟 MCP 已在独立模块实现，见 [虚拟 MCP](virtual-mcp.md)。

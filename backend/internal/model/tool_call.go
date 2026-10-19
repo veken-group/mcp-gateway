@@ -9,9 +9,12 @@ type ToolCallRow struct {
 	ServerId          uint       `json:"serverId" gorm:"index:call_server_time,priority:1"`
 	ServerName        string     `json:"serverName"`
 	Namespace         string     `json:"namespace"`
+	VirtualMCPId      uint       `json:"virtualMcpId" gorm:"index:call_virtual_mcp_time,priority:1"`
+	VirtualMCPName    string     `json:"virtualMcpName"`
+	VirtualMCPSlug    string     `json:"virtualMcpSlug"`
 	GatewayToolName   string     `json:"gatewayToolName"`
 	UpstreamToolName  string     `json:"upstreamToolName"`
-	StartedAt         time.Time  `json:"startedAt" gorm:"index;index:call_server_time,priority:2"`
+	StartedAt         time.Time  `json:"startedAt" gorm:"index;index:call_server_time,priority:2;index:call_virtual_mcp_time,priority:2"`
 	FinishedAt        *time.Time `json:"finishedAt"`
 	DurationMs        int64      `json:"durationMs"`
 	ConnectDurationMs int64      `json:"connectDurationMs"`

@@ -1,9 +1,10 @@
 import type { QueryTemplate, WhereQueryItemGroup } from "v-nuxt-ui/types";
 
-// Keep the Server constraint outside user filters, including OR condition groups.
-export function serverCatalogQuery<T>(
+// Keep the scope constraint outside user filters, including OR condition groups.
+export function scopedCatalogQuery<T>(
   query: QueryTemplate<T>,
-  serverId: number,
+  field: string,
+  value: number,
 ): QueryTemplate<T> {
   function clean(group: WhereQueryItemGroup<T>): WhereQueryItemGroup<T> {
     return {
@@ -18,10 +19,24 @@ export function serverCatalogQuery<T>(
     pagination: query.pagination,
     orderQuery: query.orderQuery,
     whereQuery: {
-      items: [{ field: "serverId", opr: "eq", value: serverId }],
+      items: [{ field, opr: "eq", value }],
       groups: query.whereQuery
         ? [{ ...clean(query.whereQuery), andOr: "and" }]
         : [],
     },
   };
+}
+
+export function serverCatalogQuery<T>(
+  query: QueryTemplate<T>,
+  serverId: number,
+): QueryTemplate<T> {
+  return scopedCatalogQuery(query, "serverId", serverId);
+}
+
+export function virtualMcpCatalogQuery<T>(
+  query: QueryTemplate<T>,
+  virtualMcpId: number,
+): QueryTemplate<T> {
+  return scopedCatalogQuery(query, "virtualMcpId", virtualMcpId);
 }
