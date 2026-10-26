@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useExpansionWidth } from "~/composables/monitor/useExpansionWidth";
+const expansion = useTemplateRef<HTMLElement>("expansion");
+const expansionWidth = useExpansionWidth(expansion);
 import type { MCPServer } from "~/types/gateway";
 import { useServerActions } from "~/composables/server/useServerActions";
 const props = defineProps<{ server: MCPServer; revision: number }>();
@@ -36,37 +39,37 @@ async function runAction(action: "health" | "sync") {
     emit("changed");
   }
 }
-const tab = ref("info");
+const tab = ref("config");
 const toolbarId = `server-toolbar-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
-// ProTable keeps collapsed expansion components alive. Defer refreshes until visible.
 const visible = ref(true);
-onActivated(() => {
-  visible.value = true;
-});
-onDeactivated(() => {
-  visible.value = false;
-});
-const visited = reactive(new Set(["info"]));
+onActivated(() => (visible.value = true));
+onDeactivated(() => (visible.value = false));
+const visited = reactive(new Set(["config"]));
 watch(tab, (value) => visited.add(value), { flush: "sync" });
-const items = [
+const items = computed(() => [
+  { label: "接入", value: "config", slot: "config" },
+  { label: "调用", value: "calls", slot: "calls" },
+  { label: "事件", value: "events", slot: "events" },
   {
-    label: "基本信息",
-    value: "info",
-    slot: "info",
-  },
-  {
-    label: "Tools",
+    label: "工具",
     value: "tools",
     slot: "tools",
+    badge: {
+      label: props.server.toolCount,
+      color: "neutral" as const,
+      variant: "soft" as const,
+      size: "xs" as const,
+    },
   },
-  { label: "健康检查", value: "health", slot: "health" },
-  { label: "同步记录", value: "history", slot: "history" },
-  { label: "调用记录", value: "calls", slot: "calls" },
-];
+]);
 </script>
 <template>
   <div
-    class="min-w-0 overflow-hidden rounded-lg border border-default bg-default"
+    ref="expansion"
+    :style="{
+      maxWidth: expansionWidth == null ? undefined : `${expansionWidth}px`,
+    }"
+    class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
     <UTabs
       v-model="tab"
@@ -76,45 +79,55 @@ const items = [
       class="min-w-0"
       :ui="{
         root: 'gap-0',
-        list: 'mb-0 min-h-12 flex-wrap gap-y-2 px-3 py-2 bg-muted/40',
-        indicator: 'bottom-0',
-        content: 'min-w-0 rounded-none',
+        list: 'monitor-expansion-tabs mb-0 min-h-11 items-center flex-wrap gap-x-1 gap-y-1 p-1 bg-default',
+        indicator: 'hidden',
+        trigger: 'monitor-expansion-tab px-3 text-sm font-medium',
+        content: 'monitor-expansion-content min-w-0 rounded-none',
       }"
     >
       <template #list-trailing>
-        <div class="ml-auto flex flex-wrap items-center justify-end gap-3 pl-3">
-          <span v-if="tab === 'health'" class="text-xs text-muted">
-            {{ canCheck ? "默认每 3 小时自动检查" : "健康监测已暂停" }}
-          </span>
-          <span v-else-if="tab === 'history'" class="text-xs text-muted">
-            {{ server.enabled ? "默认每 6 小时自动同步工具" : "服务已停用" }}
-          </span>
-          <UButton
-            v-if="tab === 'health'"
-            icon="i-lucide-heart-pulse"
-            variant="subtle"
-            size="md"
-            :loading="checking"
-            :disabled="!canCheck || syncing"
-            @click="runAction('health')"
-            >检查</UButton
-          >
-          <UButton
-            v-if="tab === 'history'"
-            icon="i-lucide-refresh-cw"
-            variant="subtle"
-            size="md"
-            :loading="syncing"
-            :disabled="!server.enabled || checking"
-            @click="runAction('sync')"
-            >同步</UButton
-          >
+        <div
+          class="ml-auto flex flex-wrap items-center justify-end gap-2 pl-3 pr-2"
+        >
+          <template v-if="tab === 'events'">
+            <UButton
+              label="检查健康"
+              icon="i-lucide-heart-pulse"
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              :loading="checking"
+              :disabled="!canCheck || syncing"
+              @click="runAction('health')"
+            />
+            <UButton
+              label="同步工具"
+              icon="i-lucide-arrow-right-left"
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              :loading="syncing"
+              :disabled="!server.enabled || checking"
+              @click="runAction('sync')"
+            />
+          </template>
           <div :id="toolbarId" class="flex items-center" />
+          <MonitorRange v-if="tab === 'calls' || tab === 'events'" />
         </div>
       </template>
-      <template #info
-        ><ServerBasicInfo v-if="visited.has('info')" :server="server"
-      /></template>
+      <template
+        v-for="mode in ['calls', 'events'] as const"
+        :key="mode"
+        #[mode]
+      >
+        <MonitorPanel
+          v-if="visited.has(mode)"
+          :server-id="server.id"
+          :mode="mode"
+          :active="visible && tab === mode"
+          :revision="revision"
+        />
+      </template>
       <template #tools
         ><ServerTools
           v-if="visited.has('tools')"
@@ -123,30 +136,15 @@ const items = [
           :toolbar-target="`#${toolbarId}`"
           :active="visible && tab === 'tools'"
       /></template>
-      <template #health
-        ><ServerHealth
-          v-if="visited.has('health')"
-          :server="server"
-          :revision="revision"
-          :toolbar-target="`#${toolbarId}`"
-          :active="visible && tab === 'health'"
-      /></template>
-      <template #history
-        ><ServerSyncRecords
-          v-if="visited.has('history')"
-          :server="server"
-          :revision="revision"
-          :toolbar-target="`#${toolbarId}`"
-          :active="visible && tab === 'history'"
-      /></template>
-      <template #calls
-        ><ToolCallRecords
-          v-if="visited.has('calls')"
+      <template #config
+        ><MonitorPanel
+          v-if="visited.has('config')"
           :server-id="server.id"
+          mode="config"
+          :active="visible && tab === 'config'"
           :revision="revision"
-          :toolbar-target="`#${toolbarId}`"
-          :active="visible && tab === 'calls'"
-      /></template>
+          ><ServerBasicInfo :server="server" /></MonitorPanel
+      ></template>
     </UTabs>
   </div>
 </template>

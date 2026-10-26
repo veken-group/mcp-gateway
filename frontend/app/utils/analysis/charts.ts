@@ -1,10 +1,11 @@
 import { chartTime } from "./format";
+import type { ChartData } from "@nuxt/ui";
 export const chartColors = [
-  "#0ea5e9",
-  "#22c55e",
-  "#f97316",
-  "#ef4444",
-  "#64748b",
+  "primary",
+  "success",
+  "warning",
+  "error",
+  "neutral",
 ];
 export interface PlotSeries {
   name: string;
@@ -12,79 +13,69 @@ export interface PlotSeries {
   dashed?: boolean;
   color?: string;
 }
+export interface ChartSpec {
+  type: "line" | "area" | "bar" | "donut";
+  data: ChartData[];
+  categories: {
+    key: string;
+    label: string;
+    color?: string;
+    dashed?: boolean;
+  }[];
+  colors?: string[];
+  unit?: string;
+}
+function cartesian(
+  type: "line" | "bar",
+  labels: string[],
+  series: PlotSeries[],
+  unit: string,
+): ChartSpec {
+  return {
+    type,
+    unit,
+    data: labels.map(
+      (label, i) =>
+        Object.fromEntries([
+          ["label", label],
+          ...series.map((s, j) => [`series${j}`, s.values[i] ?? null]),
+        ]) as ChartData,
+    ),
+    categories: series.map((s, i) => ({
+      key: `series${i}`,
+      label: s.name,
+      dashed: s.dashed,
+      color: s.color || chartColors[i % chartColors.length],
+    })),
+  };
+}
 export function trendOption(
   points: { at: string }[],
   series: PlotSeries[],
   unit = "",
-) {
-  return {
-    animationDuration: 200,
-    color: chartColors,
-    legend: { type: "scroll", bottom: 0 },
-    tooltip: { trigger: "axis", confine: true, renderMode: "richText" },
-    grid: { top: 24, left: 12, right: 12, bottom: 48, containLabel: true },
-    xAxis: {
-      type: "category",
-      boundaryGap: false,
-      data: points.map((p) => chartTime(p.at)),
-      axisLabel: { hideOverlap: true },
-    },
-    yAxis: { type: "value", name: unit, min: 0 },
-    series: series.map((s) => ({
-      name: s.name,
-      type: "line",
-      cursor: "default",
-      data: s.values,
-      smooth: false,
-      connectNulls: false,
-      showSymbol: true,
-      symbolSize: (value: number) =>
-        value === 0 && points.length > 24 && !s.values.includes(null) ? 0 : 5,
-      lineStyle: { width: 2, type: s.dashed ? "dashed" : "solid" },
-      ...(s.color ? { itemStyle: { color: s.color } } : {}),
-    })),
-  };
+): ChartSpec {
+  return cartesian(
+    "line",
+    points.map((p) => chartTime(p.at)),
+    series,
+    unit,
+  );
 }
-export function barOption(labels: string[], series: PlotSeries[], unit = "") {
-  return {
-    animationDuration: 200,
-    color: chartColors,
-    legend: { type: "scroll", bottom: 0 },
-    tooltip: { trigger: "axis", confine: true, renderMode: "richText" },
-    grid: { top: 24, left: 12, right: 12, bottom: 48, containLabel: true },
-    xAxis: { type: "category", data: labels, axisLabel: { hideOverlap: true } },
-    yAxis: { type: "value", name: unit, min: 0 },
-    series: series.map((s) => ({
-      name: s.name,
-      type: "bar",
-      cursor: "default",
-      barMaxWidth: 32,
-      data: s.values,
-      ...(s.color ? { itemStyle: { color: s.color } } : {}),
-    })),
-  };
+export function barOption(
+  labels: string[],
+  series: PlotSeries[],
+  unit = "",
+): ChartSpec {
+  return cartesian("bar", labels, series, unit);
 }
 export function pieOption(
   data: { name: string; value: number }[],
   colors = chartColors,
-) {
+): ChartSpec {
   return {
-    animationDuration: 200,
-    color: colors,
-    legend: { type: "scroll", bottom: 0 },
-    xAxis: { show: false },
-    yAxis: { show: false },
-    tooltip: { trigger: "item", confine: true, renderMode: "richText" },
-    series: [
-      {
-        type: "pie",
-        cursor: "default",
-        radius: ["45%", "68%"],
-        center: ["50%", "43%"],
-        avoidLabelOverlap: true,
-        label: { show: false },
-        data,
-      },
-    ],
+    type: "donut",
+    data: data.map((row) => ({ label: row.name, value: row.value })),
+    categories: [{ key: "value", label: "次数" }],
+    colors,
   };
 }

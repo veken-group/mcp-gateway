@@ -5,6 +5,7 @@ import { trendOption, barOption } from "~/utils/analysis/charts";
 const props = defineProps<{
   period: AnalysisPeriod;
   previous: AnalysisPeriod | null;
+  hideRankings?: boolean;
 }>();
 const emit = defineEmits<{
   focusServer: [number];
@@ -43,6 +44,10 @@ const phases = computed(() =>
   trendOption(
     props.period.trend,
     [
+      {
+        name: "平均排队",
+        values: props.period.trend.map((p) => p.queueAvgMs),
+      },
       {
         name: "平均连接",
         values: props.period.trend.map((p) => p.connectAvgMs),
@@ -91,8 +96,8 @@ const histogram = computed(() =>
     />
     <div class="analysis-chart-grid">
       <AnalysisChart
-        title="连接与执行耗时"
-        description="阶段均值 · 两者的样本数可能不同，不能直接相加推算平均总耗时。"
+        title="排队、连接与执行耗时"
+        description="阶段均值 · 各阶段样本数可能不同，不能直接相加推算平均总耗时。"
         :option="phases"
         :empty="!period.calls.latencySamples"
       />
@@ -103,6 +108,7 @@ const histogram = computed(() =>
       />
     </div>
     <AnalysisRankings
+      v-if="!hideRankings"
       :period="period"
       performance
       @focus-server="emit('focusServer', $event)"

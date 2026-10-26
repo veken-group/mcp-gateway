@@ -4,6 +4,28 @@ export default defineAppConfig({
     blackAsPrimary: false,
   },
   ui: {
+    prose: {
+      codeCollapse: {
+        slots: {
+          trigger: "text-xs px-2 py-1 gap-1",
+          triggerIcon: "size-3.5",
+        },
+      },
+      pre: {
+        slots: {
+          base: "text-xs/5",
+          filename: "text-xs/5",
+          copy: "top-[9px]",
+        },
+      },
+      codeGroup: {
+        slots: {
+          list: "h-[46px]",
+          trigger: "text-xs",
+          triggerIcon: "size-3.5",
+        },
+      },
+    },
     colors: {
       primary: "sky",
       neutral: "zinc",

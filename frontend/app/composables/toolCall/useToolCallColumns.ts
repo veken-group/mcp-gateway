@@ -62,7 +62,7 @@ export function useToolCallColumns({
     },
     {
       accessorKey: "durationMs",
-      header: "耗时",
+      header: "总耗时",
       sortOption: true,
       filterOption: { type: "input-number" },
       cell: ({ row }) =>
@@ -76,12 +76,13 @@ export function useToolCallColumns({
         multiple: true,
         items: [
           { value: "validate", label: "校验" },
+          { value: "queue", label: "排队" },
           { value: "connect", label: "连接" },
           { value: "execute", label: "执行" },
         ],
       },
       cell: ({ row }) =>
-        ({ validate: "校验", connect: "连接", execute: "执行" })[
+        ({ queue: "排队", validate: "校验", connect: "连接", execute: "执行" })[
           row.original.phase
         ] || row.original.phase,
     },
@@ -110,6 +111,26 @@ export function useToolCallColumns({
       filterOption: { type: "input" },
     },
   ];
+  for (const [key, started, label] of [
+    ["queueDurationMs", "queueStarted", "排队耗时"],
+    ["connectDurationMs", "connectStarted", "连接耗时"],
+    ["executeDurationMs", "executeStarted", "执行耗时"],
+  ] as const)
+    columns.push({
+      accessorKey: key,
+      header: label,
+      initHide: true,
+      sortOption: true,
+      cell: ({ row }) => {
+        const r = row.original;
+        const ran = r.timingVersion
+          ? r[started]
+          : key === "connectDurationMs"
+            ? ["connect", "execute"].includes(r.phase)
+            : key === "executeDurationMs" && r.phase === "execute";
+        return !ran ? "未执行" : r.finishedAt ? `${r[key]} ms` : "—";
+      },
+    });
   if (includeServer)
     columns.splice(
       2,

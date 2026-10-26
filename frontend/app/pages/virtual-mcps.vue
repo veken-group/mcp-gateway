@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { VirtualMcpDetails, VirtualMcpSaveModal, UBadge, UButton } from "#components";
+import {
+  VirtualMcpDetails,
+  VirtualMcpSaveModal,
+  UBadge,
+  UButton,
+} from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { VirtualMCP } from "~/types/virtualMcp";
 
@@ -182,9 +187,12 @@ async function copyEndpoint(row: VirtualMCP) {
 }
 .virtual-mcp-page :deep(td:has(> .sticky > [role="expand-row"])) {
   padding: 0;
+  vertical-align: top;
+  transition: none;
 }
 .virtual-mcp-page :deep(.sticky:has(> [role="expand-row"])) {
   inset-inline: 0;
+  inset-block: auto;
   width: 100cqw !important;
   padding: 16px;
 }

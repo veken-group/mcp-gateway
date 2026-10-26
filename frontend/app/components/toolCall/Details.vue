@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { ToolCall } from "~/types/toolCall";
-const props = defineProps<{ row: ToolCall }>();
+const props = defineProps<{
+  row: Pick<ToolCall, "id" | "status" | "finishedAt">;
+}>();
 const nuxt = useNuxtApp();
 const record = ref<ToolCall>();
 const loading = ref(true);

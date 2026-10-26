@@ -33,6 +33,10 @@ export const sourceLabels: Record<string, string> = {
   recovery: "恢复触发",
 };
 export const errorLabels: Record<string, string> = {
+  circuit_open: "上游熔断暂停",
+  queue_full: "等待队列已满",
+  queue_timeout: "排队超时",
+  rate_limited: "请求过于频繁",
   tool_error: "工具执行错误",
   invalid_arguments: "参数无效",
   unknown_tool: "未知工具",

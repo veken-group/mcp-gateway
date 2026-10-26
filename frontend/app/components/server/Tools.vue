@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { ToolDefinitionModal, UButton, USwitch, UTooltip } from "#components";
+import {
+  ToolDefinitionModal,
+  DetailCopyValue,
+  UButton,
+  USwitch,
+  UTooltip,
+} from "#components";
 import type { QueryTemplate, VColumn, TableSettings } from "v-nuxt-ui/types";
 import type { MCPServer, MCPTool } from "~/types/gateway";
 import { serverCatalogQuery } from "~/utils/serverCatalogQuery";
@@ -17,17 +23,30 @@ const modal = useOverlay().create(ToolDefinitionModal);
 const api = useToolsApi();
 const nuxt = useNuxtApp();
 const toast = useToast();
+const toolbarReady = ref(false);
+onMounted(() => (toolbarReady.value = true));
+const search = ref("");
+const searchQuery = refDebounced(search, 300);
+const localToolbarId = `server-tools-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
 const tableName = `mcp-server-tools-${props.server.id}`;
 const pending = reactive(new Set<number>());
 const useServerToolsApi = () => ({
   ...api,
-  countAndList: (query: QueryTemplate<MCPTool>) =>
-    api.countAndList(serverCatalogQuery(query, props.server.id)),
+  countAndList: (query: QueryTemplate<MCPTool>) => {
+    const scoped = serverCatalogQuery(query, props.server.id);
+    if (searchQuery.value.trim())
+      scoped.whereQuery!.items!.push({
+        field: "gatewayName",
+        opr: "like",
+        value: searchQuery.value.trim(),
+      });
+    return api.countAndList(scoped);
+  },
 });
 const columns = [
   {
     accessorKey: "enabled",
-    header: "工具开关",
+    header: "启用",
     filterOption: {
       type: "select",
       multiple: true,
@@ -51,23 +70,37 @@ const columns = [
     header: "工具名称",
     filterOption: { type: "input" },
     cell: ({ row }) =>
-      h(UButton, {
-        label: row.original.name,
-        variant: "link",
-        class: "p-0 font-mono",
-        onClick: () => modal.open({ tool: row.original }),
-      }),
+      h("div", { class: "catalog-tool-identity" }, [
+        h(UButton, {
+          label: row.original.name,
+          variant: "link",
+          color: "neutral",
+          class: "p-0 text-xs font-medium text-highlighted",
+          onClick: () => modal.open({ tool: row.original }),
+        }),
+        h(
+          "p",
+          { class: "catalog-tool-description" },
+          row.original.description ||
+            row.original.definition?.description ||
+            "暂无描述",
+        ),
+      ]),
   },
   {
     accessorKey: "gatewayName",
     header: "网关工具名",
     filterOption: { type: "input" },
     cell: ({ row }) =>
-      h("span", { class: "font-mono text-xs" }, row.original.gatewayName),
+      h(DetailCopyValue, {
+        value: row.original.gatewayName,
+        label: "网关工具名",
+      }),
   },
   {
     accessorKey: "description",
     header: "描述",
+    initHide: true,
     filterOption: { type: "input" },
     cell: ({ row }) =>
       h(
@@ -82,7 +115,7 @@ const columns = [
         () =>
           h(
             "span",
-            { class: "block min-w-96 max-w-96 truncate", tabindex: 0 },
+            { class: "block min-w-40 max-w-80 truncate", tabindex: 0 },
             row.original.description || "暂无描述",
           ),
       ),
@@ -101,7 +134,7 @@ if (settings.value?.columns) {
     ...stored.find((item) => item.accessorKey === column.accessorKey),
     accessorKey: String(column.accessorKey),
     fixed: "unfixed" as const,
-    checked: true,
+    checked: column.accessorKey !== "description",
   }));
   if (JSON.stringify(stored) !== JSON.stringify(ordered)) {
     settings.value = { ...settings.value, columns: ordered };
@@ -115,8 +148,13 @@ useLazyTableRefresh(
     props.server.enabled,
     props.server.lastSyncedAt,
     props.revision,
+    searchQuery.value,
   ],
-  () => table.value?.refresh(),
+  // ProTable forwards to fetchList(fromStart); its published ref type omits the argument.
+  () =>
+    (table.value?.refresh as ((fromStart: boolean) => unknown) | undefined)?.(
+      true,
+    ),
 );
 async function toggle(tool: MCPTool, enabled: boolean) {
   if (pending.has(tool.id)) return;
@@ -140,21 +178,49 @@ async function toggle(tool: MCPTool, enabled: boolean) {
 }
 </script>
 <template>
-  <div class="min-w-0">
-    <section :aria-label="`${server.name} 的工具`" class="min-w-0">
-      <p
+  <div class="monitor-catalog">
+    <section
+      :aria-label="`${server.name} 的工具`"
+      class="monitor-section-card catalog-card"
+    >
+      <header class="monitor-section-heading catalog-heading">
+        <h4>
+          <span class="stat-icon"><UIcon name="i-lucide-wrench" /></span
+          >工具目录<UBadge
+            :label="String(server.toolCount)"
+            color="neutral"
+            variant="soft"
+            size="xs"
+          />
+        </h4>
+        <div class="catalog-actions">
+          <UInput
+            v-model="search"
+            icon="i-lucide-search"
+            placeholder="搜索工具名称"
+            aria-label="搜索服务工具"
+            size="xs"
+            class="catalog-search"
+          />
+          <div :id="localToolbarId" class="catalog-table-actions" />
+        </div>
+      </header>
+      <UAlert
         v-if="!server.enabled"
-        class="border-b border-default px-4 py-3 text-sm text-warning"
-      >
-        此 Server 已停用，其工具不会通过统一入口提供。
-      </p>
+        title="服务已停用"
+        description="工具不会通过统一入口提供。"
+        icon="i-lucide-circle-pause"
+        color="warning"
+        variant="soft"
+        :ui="{ root: 'rounded-none' }"
+      />
       <ProTable
         ref="table"
         :name="tableName"
-        cn-name="Tools"
-        class="h-96 min-w-0 [&>div:last-of-type>div.truncate]:hidden"
-        :toolbar-portal="toolbarTarget"
-        :toolbar-visible="active"
+        cn-name="工具目录"
+        class="catalog-table h-[26rem] min-w-0 [&>div:last-of-type>div.truncate]:hidden"
+        :toolbar-portal="`#${localToolbarId}`"
+        :toolbar-visible="active && toolbarReady"
         :use-api-group="useServerToolsApi"
         :biz-columns="columns"
         disable-creation

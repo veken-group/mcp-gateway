@@ -22,6 +22,11 @@ const volume = computed(() =>
       values: props.period.trend.map((p) => p.failed),
       color: "#ef4444",
     },
+    {
+      name: "保护拒绝",
+      values: props.period.trend.map((p) => p.rejected),
+      color: "#f97316",
+    },
     { name: "总调用", values: props.period.trend.map((p) => p.total) },
     ...(props.previous
       ? [
@@ -77,7 +82,7 @@ const hours = computed(() =>
         :previous="previous?.calls.successRate"
         :compare="!!previous"
         percentage-points
-        hint="取消、中断、待输入及执行中不计分母"
+        hint="拒绝、取消、中断、待输入及执行中不计分母"
       />
       <AnalysisMetric
         label="失败调用"
@@ -86,6 +91,14 @@ const hours = computed(() =>
         :previous="previous?.calls.failed"
         :compare="!!previous"
         hint="工具错误 + 网关错误 + 超时"
+      />
+      <AnalysisMetric
+        label="保护拒绝"
+        :value="numberText(period.calls.rejected)"
+        :current="period.calls.rejected"
+        :previous="previous?.calls.rejected"
+        :compare="!!previous"
+        hint="队列已满、请求过于频繁或上游熔断暂停"
       />
       <AnalysisMetric
         label="有调用的工具"
@@ -113,7 +126,7 @@ const hours = computed(() =>
       <AnalysisChart
         title="错误分类"
         :empty-label="period.calls.total ? '暂无失败调用' : '暂无数据'"
-        description="仅统计工具错误、网关错误与超时"
+        description="包含调用失败、保护拒绝、取消与中断"
         :option="errors"
         :empty="!period.errors.length"
       />

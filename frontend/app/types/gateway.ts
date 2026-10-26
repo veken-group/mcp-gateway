@@ -1,4 +1,6 @@
+import type { CallProtection } from "~/types/callProtection";
 export interface MCPServer {
+  protection?: CallProtection;
   createdAt: string;
   updatedAt: string;
   version: number;

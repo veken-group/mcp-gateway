@@ -15,16 +15,14 @@ const emit = defineEmits<{ close: [boolean] }>();
         {{ tool.description || tool.definition.description || "暂无描述" }}
       </p>
       <h3 class="mb-2 text-sm font-medium">输入参数</h3>
-      <pre class="schema-code">{{
-        JSON.stringify(tool.definition.inputSchema, null, 2)
-      }}</pre>
+      <ToolCallJsonCode
+        :value="JSON.stringify(tool.definition.inputSchema, null, 2) || '{}'" />
       <template v-if="tool.definition.outputSchema"
         ><h3 class="my-3 text-sm font-medium">结构化输出</h3>
-        <pre class="schema-code">{{
-          JSON.stringify(tool.definition.outputSchema, null, 2)
-        }}</pre>
-      </template></template
-    >
+        <ToolCallJsonCode
+          :value="JSON.stringify(tool.definition.outputSchema, null, 2)"
+        /> </template
+    ></template>
     <template #footer
       ><UButton color="neutral" variant="subtle" @click="emit('close', false)"
         >关闭</UButton

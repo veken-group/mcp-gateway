@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { UBadge, UTooltip } from "#components";
-import type { VColumn } from "v-nuxt-ui/types";
+import { DetailCopyValue, UBadge, UTooltip } from "#components";
+import type { QueryTemplate, VColumn } from "v-nuxt-ui/types";
 import type { VirtualMCP, VirtualMCPTool } from "~/types/virtualMcp";
 
 const props = withDefaults(
@@ -15,18 +15,56 @@ const props = withDefaults(
 const table = useTemplateRef("table");
 // Tools are read-only here: they come from the entry's source Servers.
 const api = useVirtualMcpToolsApi(props.virtualMcp.id);
-const useToolsApi = () => api;
+const toolbarReady = ref(false);
+onMounted(() => (toolbarReady.value = true));
+const search = ref("");
+const searchQuery = refDebounced(search, 300);
+const localToolbarId = `virtual-tools-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
+const useToolsApi = () => ({
+  ...api,
+  countAndList: (query: QueryTemplate<VirtualMCPTool>) => {
+    const scoped = {
+      ...query,
+      whereQuery: {
+        items: searchQuery.value.trim()
+          ? [
+              {
+                field: "gatewayName",
+                opr: "like" as const,
+                value: searchQuery.value.trim(),
+              },
+            ]
+          : [],
+        groups: query.whereQuery
+          ? [{ ...query.whereQuery, andOr: "and" as const }]
+          : [],
+      },
+    };
+    return api.countAndList(scoped);
+  },
+});
 const columns: VColumn<VirtualMCPTool>[] = [
   {
     accessorKey: "gatewayName",
-    header: "网关工具名",
+    header: "工具",
     filterOption: { type: "input" },
     cell: ({ row }) =>
-      h("span", { class: "font-mono text-xs" }, row.original.gatewayName),
+      h("div", { class: "catalog-tool-identity" }, [
+        h(DetailCopyValue, {
+          value: row.original.gatewayName,
+          label: "网关工具名",
+        }),
+        h(
+          "p",
+          { class: "catalog-tool-description" },
+          row.original.description || row.original.name,
+        ),
+      ]),
   },
   {
     accessorKey: "name",
     header: "上游工具名",
+    initHide: true,
     filterOption: { type: "input" },
     cell: ({ row }) => h("span", { class: "font-mono" }, row.original.name),
   },
@@ -34,6 +72,15 @@ const columns: VColumn<VirtualMCPTool>[] = [
     accessorKey: "serverName",
     header: "来源 Server",
     filterOption: { type: "input" },
+    cell: ({ row }) =>
+      h("div", { class: "catalog-tool-identity" }, [
+        h(
+          "span",
+          { class: "text-xs text-highlighted" },
+          row.original.serverName,
+        ),
+        h("span", { class: "text-[11px] text-muted" }, row.original.namespace),
+      ]),
   },
   {
     accessorKey: "namespace",
@@ -57,7 +104,11 @@ const columns: VColumn<VirtualMCPTool>[] = [
     cell: ({ row }) =>
       h(
         UTooltip,
-        { text: row.original.reason || (row.original.available ? "可调用" : "不可调用") },
+        {
+          text:
+            row.original.reason ||
+            (row.original.available ? "可调用" : "不可调用"),
+        },
         () =>
           h(
             UBadge,
@@ -72,6 +123,7 @@ const columns: VColumn<VirtualMCPTool>[] = [
   {
     accessorKey: "reason",
     header: "失效原因",
+    initHide: true,
     cell: ({ row }) =>
       h(
         "span",
@@ -85,34 +137,73 @@ const columns: VColumn<VirtualMCPTool>[] = [
 ];
 useLazyTableRefresh(
   () => props.active,
-  () => [props.virtualMcp.id, props.virtualMcp.version, props.revision],
-  () => table.value?.refresh(),
+  () => [
+    props.virtualMcp.id,
+    props.virtualMcp.version,
+    props.revision,
+    searchQuery.value,
+  ],
+  // ProTable forwards to fetchList(fromStart); its published ref type omits the argument.
+  () =>
+    (table.value?.refresh as ((fromStart: boolean) => unknown) | undefined)?.(
+      true,
+    ),
 );
 </script>
 
 <template>
-  <div class="min-w-0">
-    <section :aria-label="`${virtualMcp.name} 的工具`" class="min-w-0">
-      <p
+  <div class="monitor-catalog">
+    <section
+      :aria-label="`${virtualMcp.name} 的工具`"
+      class="monitor-section-card catalog-card"
+    >
+      <header class="monitor-section-heading catalog-heading">
+        <h4>
+          <span class="stat-icon"><UIcon name="i-lucide-wrench" /></span
+          >入口工具<UBadge
+            :label="String(virtualMcp.effectiveToolCount)"
+            color="neutral"
+            variant="soft"
+            size="xs"
+          />
+        </h4>
+        <div class="catalog-actions">
+          <UInput
+            v-model="search"
+            icon="i-lucide-search"
+            placeholder="搜索工具名称"
+            aria-label="搜索入口工具"
+            size="xs"
+            class="catalog-search"
+          />
+          <div :id="localToolbarId" class="catalog-table-actions" />
+        </div>
+      </header>
+      <UAlert
         v-if="!virtualMcp.enabled"
-        class="border-b border-default px-4 py-3 text-sm text-warning"
-      >
-        此入口已停用，客户端访问 /mcp/{{ virtualMcp.slug }} 会返回 403。
-      </p>
-      <p
+        title="入口已停用"
+        description="客户端暂不可访问此入口。"
+        icon="i-lucide-circle-pause"
+        color="warning"
+        variant="soft"
+        :ui="{ root: 'rounded-none' }"
+      />
+      <UAlert
         v-if="virtualMcp.invalidCount > 0"
-        class="border-b border-default px-4 py-3 text-sm text-warning"
-      >
-        此入口存在 {{ virtualMcp.invalidCount }}
-        项失效引用（来源 Server 已删除或所选工具已不存在），这些工具不会出现在入口中；请在编辑弹窗中检查来源配置。
-      </p>
+        :title="`${virtualMcp.invalidCount} 项失效引用`"
+        description="请在编辑入口中检查来源和所选工具。"
+        icon="i-lucide-triangle-alert"
+        color="warning"
+        variant="soft"
+        :ui="{ root: 'rounded-none' }"
+      />
       <ProTable
         ref="table"
         :name="`mcp-virtual-mcp-tools-${virtualMcp.id}`"
         cn-name="入口工具"
-        class="h-96 min-w-0 [&>div:last-of-type>div.truncate]:hidden"
-        :toolbar-portal="toolbarTarget"
-        :toolbar-visible="active"
+        class="catalog-table h-[26rem] min-w-0 [&>div:last-of-type>div.truncate]:hidden"
+        :toolbar-portal="`#${localToolbarId}`"
+        :toolbar-visible="active && toolbarReady"
         :use-api-group="useToolsApi"
         :biz-columns="columns"
         disable-creation

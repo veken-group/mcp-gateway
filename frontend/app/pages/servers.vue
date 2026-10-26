@@ -222,7 +222,7 @@ async function toggle(row: MCPServer) {
       },
       {
         label: '同步工具',
-        icon: 'i-lucide-refresh-cw',
+        icon: 'i-lucide-arrow-right-left',
         asyncFn: withRowErrorToast(sync),
       },
       {
@@ -244,9 +244,12 @@ async function toggle(row: MCPServer) {
 }
 .mcp-server-page :deep(td:has(> .sticky > [role="expand-row"])) {
   padding: 0;
+  vertical-align: top;
+  transition: none;
 }
 .mcp-server-page :deep(.sticky:has(> [role="expand-row"])) {
   inset-inline: 0;
+  inset-block: auto;
   width: 100cqw !important;
   padding: 16px;
 }

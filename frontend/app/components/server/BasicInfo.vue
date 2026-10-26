@@ -1,65 +1,81 @@
 <script setup lang="ts">
 import type { MCPServer } from "~/types/gateway";
-const props = defineProps<{ server: MCPServer }>();
-const syncStatus = computed(
-  () =>
-    ({
-      healthy: { label: "已同步", color: "success" as const },
-      error: { label: "同步失败", color: "error" as const },
-      pending: { label: "待同步", color: "warning" as const },
-    })[props.server.status],
-);
-const lastSynced = computed(() =>
-  formatBeijingTime(props.server.lastSyncedAt, "尚未同步"),
-);
+defineProps<{ server: MCPServer }>();
+
+const methods: Record<string, string> = {
+  auto: "自动",
+  ping: "Ping",
+  list_tools: "工具列表",
+};
 </script>
 <template>
-  <DetailLayout
-    :title="server.name"
-    icon="i-lucide-server"
-    :description="server.description || '暂无服务描述'"
-  >
-    <template #badges>
-      <span class="mr-1 text-xs text-muted"
-        ><span class="font-medium text-default tabular-nums">{{
-          server.toolCount
-        }}</span>
-        个工具</span
-      >
-      <UBadge
-        :color="server.enabled ? 'success' : 'neutral'"
-        variant="subtle"
-        size="sm"
-        >{{ server.enabled ? "启用" : "停用" }}</UBadge
-      >
-      <UBadge :color="syncStatus.color" variant="subtle" size="sm">{{
-        syncStatus.label
-      }}</UBadge>
-    </template>
-    <DetailField label="命名空间" mono>{{ server.namespace }}</DetailField>
-    <DetailField label="上游协议" mono>{{
-      server.protocolVersion || "待协商"
-    }}</DetailField>
-    <DetailField label="上游凭证"
-      ><UBadge
-        :color="server.hasHeaders ? 'primary' : 'neutral'"
-        variant="subtle"
-        size="sm"
-        >{{ server.hasHeaders ? "已配置请求头" : "未配置" }}</UBadge
-      ></DetailField
-    >
-    <DetailField label="MCP 地址" class="sm:col-span-2"
-      ><DetailCopyValue :value="server.url" label="MCP 地址"
-    /></DetailField>
-    <DetailField label="最近成功同步 · 北京时间" icon="i-lucide-history"
-      ><span class="tabular-nums">{{ lastSynced }}</span></DetailField
-    >
-    <template v-if="server.lastError" #footer
-      ><UAlert
-        title="最近同步错误"
-        :description="server.lastError"
-        color="error"
-        variant="soft"
-    /></template>
-  </DetailLayout>
+  <div class="monitor-config-layout">
+    <section class="monitor-section-card" aria-label="上游服务配置">
+      <header class="monitor-section-heading">
+        <h4>
+          <span class="stat-icon"><UIcon name="i-lucide-server" /></span
+          >上游服务
+        </h4>
+        <UBadge
+          :label="server.enabled ? '已启用' : '已停用'"
+          :color="server.enabled ? 'success' : 'neutral'"
+          variant="soft"
+          size="xs"
+        />
+      </header>
+      <div class="config-card-body">
+        <div class="config-identity">
+          <strong>{{ server.name }}</strong
+          ><span>{{ server.namespace }}</span>
+        </div>
+        <p v-if="server.description" class="config-description">
+          {{ server.description }}
+        </p>
+        <dl class="config-fields">
+          <div class="config-field-wide">
+            <dt>上游地址</dt>
+            <dd><DetailCopyValue :value="server.url" label="上游地址" /></dd>
+          </div>
+          <div>
+            <dt>上游协议</dt>
+            <dd>{{ server.protocolVersion || "待协商" }}</dd>
+          </div>
+          <div>
+            <dt>请求凭证</dt>
+            <dd>{{ server.hasHeaders ? "已配置请求头" : "无请求头" }}</dd>
+          </div>
+          <div>
+            <dt>健康检查</dt>
+            <dd>
+              {{
+                server.healthDisplayReason === "monitor_paused"
+                  ? "监测暂停"
+                  : server.healthCheckEnabled
+                    ? "已开启"
+                    : "已关闭"
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>检查方式</dt>
+            <dd>
+              {{
+                methods[server.healthCheckMethod] || server.healthCheckMethod
+              }}
+            </dd>
+          </div>
+        </dl>
+        <UAlert
+          v-if="server.lastError"
+          title="最近同步失败"
+          :description="server.lastError"
+          icon="i-lucide-triangle-alert"
+          color="warning"
+          variant="soft"
+          class="mt-3"
+        />
+      </div>
+    </section>
+    <McpConnectCard path="/mcp" title="客户端接入" />
+  </div>
 </template>

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import * as z from "zod";
+import {
+  ServerHeadersInput,
+  ProFormSaveModalTemplateConfirmUpdateModal,
+} from "#components";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
 
 const toast = useToast();
 const props = defineProps<{ model: Partial<MCPServer> }>();
 const emit = defineEmits<{ close: [boolean] }>();
-const { oldValues, newValues } = useFormValues(
+const { newValues } = useFormValues(
   toRef(() => props.model),
   {
     id: 0,
@@ -19,13 +23,40 @@ const { oldValues, newValues } = useFormValues(
     healthCheckMethod: "auto",
   },
 );
+const protection = ref(props.model.protection ?? {});
 const template = useTemplateRef("template");
 const headersText = ref("");
 const clearHeaders = ref(false);
 const testing = ref(false);
+const tab = ref("basic");
+const tabs = [
+  { label: "基本配置", value: "basic", slot: "basic" },
+  { label: "调用保护", value: "protection", slot: "protection" },
+];
+const testSucceeded = ref(false);
+const testDetails = ref("");
+const { start: resetTestSuccess, stop: stopTestReset } = useTimeoutFn(
+  () => {
+    testSucceeded.value = false;
+  },
+  3000,
+  { immediate: false },
+);
+function clearTestSuccess() {
+  stopTestReset();
+  testSucceeded.value = false;
+  testDetails.value = "";
+}
+watch([() => newValues.value.url, headersText, clearHeaders], clearTestSuccess);
+const submitting = ref(false);
+const confirmModal = useOverlay().create(
+  ProFormSaveModalTemplateConfirmUpdateModal,
+);
+const action = computed(() => (props.model.id ? "更新" : "创建"));
+const initialValues: typeof newValues.value = JSON.parse(
+  JSON.stringify(newValues.value),
+);
 const error = ref("");
-const testResult = ref("");
-const testVersion = ref("");
 const fields = computed<VFormFieldProps[]>(() => [
   {
     name: "name",
@@ -35,10 +66,17 @@ const fields = computed<VFormFieldProps[]>(() => [
     zodType: z.string().trim().min(1, "请填写服务名称").max(100),
   },
   {
+    name: "enabled",
+    label: "启用服务",
+    type: "button-switch",
+    colSpan: "12",
+    zodType: z.boolean(),
+  },
+  {
     name: "namespace",
     label: "命名空间",
     type: "input",
-    colSpan: "12",
+    colSpan: "24",
     disabled: !!props.model.id,
     help: "用于区分同名工具，例如 demo__echo。小写字母开头，可含数字和短横线，创建后不可修改。",
     zodType: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "请输入有效的命名空间"),
@@ -54,19 +92,24 @@ const fields = computed<VFormFieldProps[]>(() => [
       .refine((v) => /^https?:\/\//.test(v), "仅支持 HTTP(S) 地址"),
   },
   {
-    name: "description",
-    label: "描述",
-    type: "textarea",
+    name: "upstreamHeaders",
+    label: "上游请求头",
+    type: "custom",
     colSpan: "24",
     required: false,
-    zodType: z.string().optional(),
-  },
-  {
-    name: "enabled",
-    label: "启用服务",
-    type: "button-switch",
-    colSpan: "24",
-    zodType: z.boolean(),
+    help: "使用 JSON 字符串键值对。已保存的凭证不会回显；留空表示保留。",
+    component: h(ServerHeadersInput, {
+      text: headersText.value,
+      "onUpdate:text": (value: string) => {
+        headersText.value = value;
+      },
+      clear: clearHeaders.value,
+      "onUpdate:clear": (value: boolean) => {
+        clearHeaders.value = value;
+      },
+      hasHeaders: !!props.model.hasHeaders,
+      disabled: submitting.value,
+    }),
   },
   {
     name: "healthCheckEnabled",
@@ -75,6 +118,14 @@ const fields = computed<VFormFieldProps[]>(() => [
     colSpan: "12",
     zodType: z.boolean(),
     help: "默认每 3 小时检查，不执行业务工具。",
+  },
+  {
+    name: "description",
+    label: "描述",
+    type: "textarea",
+    hidden: true,
+    required: false,
+    zodType: z.string().optional(),
   },
   {
     name: "healthCheckMethod",
@@ -100,6 +151,7 @@ function payload() {
     enabled: value.enabled,
     healthCheckEnabled: value.healthCheckEnabled,
     healthCheckMethod: value.healthCheckMethod,
+    protection: protection.value,
   };
   if (value.id) command.version = props.model.version;
   if (clearHeaders.value) command.headers = {};
@@ -122,23 +174,69 @@ function payload() {
   return command;
 }
 async function test() {
+  if (testing.value || submitting.value) return;
   error.value = "";
-  testResult.value = "";
-  testVersion.value = "";
+  clearTestSuccess();
   try {
     await template.value?.validate();
+  } catch {
+    tab.value = "basic";
+    error.value = "请检查必填字段";
+    return;
+  }
+  try {
     testing.value = true;
     const { data } = await useServersApi().test(payload());
     if (data.value.error) {
       error.value = data.value.error.message;
       return;
     }
-    testResult.value = `连接成功，发现 ${data.value.data.toolCount} 个工具。`;
-    testVersion.value = `上游协议：MCP ${data.value.data.protocolVersion}`;
+    testDetails.value = `发现 ${data.value.data.toolCount} 个工具 · MCP ${data.value.data.protocolVersion}`;
+    testSucceeded.value = true;
+    resetTestSuccess();
   } catch (e) {
     error.value = (e as Error).message || "请检查必填字段";
   } finally {
     testing.value = false;
+  }
+}
+async function save(event: Event) {
+  event.preventDefault();
+  if (submitting.value || testing.value) return;
+  try {
+    await template.value?.validate();
+  } catch {
+    tab.value = "basic";
+    return;
+  }
+  submitting.value = true;
+  try {
+    if (props.model.id) {
+      const current = newValues.value as Record<string, unknown>;
+      const initial = initialValues as Record<string, unknown>;
+      const diffItems = fields.value
+        .filter(
+          (field) => field.name && current[field.name] !== initial[field.name],
+        )
+        .map((field) => ({
+          fieldName: field.name!,
+          oldValue: initial[field.name!],
+          newValue: current[field.name!],
+        }));
+      if (
+        diffItems.length &&
+        !(await confirmModal.open({
+          fields: fields.value,
+          diffItems,
+          oldModelValue: initialValues,
+          newModelValue: newValues.value,
+        }).result)
+      )
+        return;
+    }
+    if (await submit()) emit("close", true);
+  } finally {
+    submitting.value = false;
   }
 }
 async function submit() {
@@ -174,60 +272,94 @@ async function submit() {
 </script>
 
 <template>
-  <ProFormSaveModalTemplate
-    ref="template"
-    title="MCP Server"
+  <UModal
+    :title="`${action}MCP Server`"
     description="注册远程 Streamable HTTP 服务，保存后自动同步工具。上游协议版本自动协商。"
-    :on-close="(ok) => emit('close', ok)"
-    :on-submit="submit"
-    :model-value="newValues"
-    :old-model-value="oldValues"
-    :fields="fields"
-    @update:model-value="
-      (value: Partial<MCPServer>) => Object.assign(newValues, value)
-    "
+    :close="{ onClick: () => emit('close', false) }"
+    :dismissible="false"
   >
-    <template #after-form>
-      <div class="mt-5 space-y-4 border-t border-default pt-4">
-        <UFormField
-          label="上游请求头"
-          help="使用 JSON 字符串键值对。已保存的凭证不会回显；留空表示保留。"
-        >
-          <UTextarea
-            v-model="headersText"
-            :rows="3"
-            :disabled="clearHeaders"
-            class="w-full font-mono"
-            placeholder='{"Authorization":"Bearer your-token"}'
+    <template #body>
+      <UTabs
+        v-model="tab"
+        :items="tabs"
+        size="sm"
+        :unmount-on-hide="false"
+        class="w-full"
+        :ui="{ content: 'pt-4' }"
+      >
+        <template #basic>
+          <ProForm
+            ref="template"
+            :model-value="newValues"
+            :fields="fields"
+            :loading="submitting"
+            @update:model-value="
+              (value: Partial<MCPServer>) => Object.assign(newValues, value)
+            "
+            @trigger-submit="save"
           />
-        </UFormField>
-        <UCheckbox
-          v-if="model.hasHeaders"
-          v-model="clearHeaders"
-          label="清除已保存的请求头"
-        />
+          <UFormField label="描述" name="description" class="mt-4">
+            <UTextarea
+              v-model="newValues.description"
+              :rows="2"
+              class="w-full"
+              :disabled="submitting"
+            />
+          </UFormField>
+        </template>
+        <template #protection>
+          <CallProtectionFields
+            v-model="protection"
+            :bordered="false"
+            :collapsible="false"
+          />
+        </template>
+      </UTabs>
+      <UAlert
+        v-if="error"
+        class="mt-4"
+        color="error"
+        variant="soft"
+        title="操作未完成"
+        :description="error"
+      />
+    </template>
+    <template #footer>
+      <div class="flex w-full items-center justify-between gap-3">
         <UButton
-          icon="i-lucide-plug-zap"
+          :icon="testSucceeded ? 'i-lucide-check' : 'i-lucide-plug-zap'"
+          :color="testSucceeded ? 'success' : 'primary'"
+          :title="testSucceeded ? testDetails : undefined"
           variant="soft"
+          class="min-w-28 justify-center"
           :loading="testing"
+          :disabled="submitting"
           @click="test"
-          >测试连接</UButton
+          ><span aria-live="polite">{{
+            testSucceeded ? "连接成功" : "测试连接"
+          }}</span></UButton
         >
-        <UAlert
-          v-if="error"
-          color="error"
-          variant="soft"
-          title="操作未完成"
-          :description="error"
-        />
-        <UAlert
-          v-if="testResult"
-          color="success"
-          variant="soft"
-          :title="testResult"
-          :description="testVersion"
-        />
+        <div class="flex items-center gap-2">
+          <UButton
+            label="取消"
+            color="neutral"
+            variant="subtle"
+            icon="i-lucide-x"
+            @click="emit('close', false)"
+          />
+          <UButton
+            :label="action"
+            :icon="
+              model.id
+                ? 'i-lucide-clipboard-pen-line'
+                : 'i-lucide-clipboard-plus'
+            "
+            :loading="submitting"
+            :disabled="testing"
+            @click="save"
+          />
+        </div>
       </div>
     </template>
-  </ProFormSaveModalTemplate>
+  </UModal>
 </template>

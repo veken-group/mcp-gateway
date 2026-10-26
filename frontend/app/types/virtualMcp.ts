@@ -1,3 +1,4 @@
+import type { CallProtection } from "~/types/callProtection";
 export type VirtualMCPSourceMode = "all" | "selected";
 
 /** 保存时提交的来源规则。toolNames 使用上游工具名，不是 gatewayName。 */
@@ -8,6 +9,7 @@ export interface VirtualMCPSourceInput {
 }
 
 export interface VirtualMCPInput {
+  protection?: CallProtection;
   id: number;
   version?: number;
   name: string;
@@ -19,6 +21,7 @@ export interface VirtualMCPInput {
 
 /** 列表行。计数由服务端在分页后补齐，只展示不参与排序/筛选。 */
 export interface VirtualMCP {
+  protection?: CallProtection;
   id: number;
   version: number;
   createdAt: string;

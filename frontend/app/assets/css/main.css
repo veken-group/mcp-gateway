@@ -2,6 +2,7 @@
 @import "@nuxt/ui";
 @import "v-nuxt-ui";
 @import "./analysis.css";
+@import "./monitor.css";
 
 @source inline("col-span-12 col-span-24 sm:col-span-12 sm:col-span-24");
 
@@ -24,24 +25,6 @@ button:not(:disabled) {
 code,
 pre {
   font-family: "SFMono-Regular", Consolas, monospace;
-}
-.schema-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: 1rem;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-  background: var(--ui-bg-muted);
-  font-size: 0.75rem;
-  line-height: 1.8;
-}
-.code-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
-  font-weight: 500;
 }
 @media (max-width: 640px) {
   input,

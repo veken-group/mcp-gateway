@@ -16,7 +16,7 @@ async function copyValue(value: string) {
 </script>
 <template>
   <span class="flex min-w-0 items-center gap-1.5">
-    <code class="min-w-0 break-all text-xs">{{ value }}</code>
+    <ProseCode class="min-w-0 break-all text-xs">{{ value }}</ProseCode>
     <UTooltip :text="copied ? '已复制' : `复制${label}`">
       <UButton
         :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"

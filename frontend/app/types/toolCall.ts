@@ -12,6 +12,11 @@ export interface ToolCall {
   upstreamToolName: string;
   startedAt: string;
   finishedAt: string | null;
+  timingVersion: number;
+  queueDurationMs: number;
+  queueStarted: boolean;
+  connectStarted: boolean;
+  executeStarted: boolean;
   durationMs: number;
   connectDurationMs: number;
   executeDurationMs: number;

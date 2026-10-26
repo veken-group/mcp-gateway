@@ -7,6 +7,8 @@ export interface AnalysisQuery {
   compare: boolean;
 }
 export interface CallStats {
+  rejected: number;
+  queueAvgMs: number | null;
   total: number;
   success: number;
   failed: number;
@@ -18,6 +20,7 @@ export interface CallStats {
   latencySamples: number;
   avgMs: number | null;
   p50Ms: number | null;
+  p90Ms: number | null;
   p95Ms: number | null;
   p99Ms: number | null;
   connectAvgMs: number | null;
@@ -88,6 +91,12 @@ export interface SyncAnalysis extends SyncStats {
   sources: NamedCount[];
 }
 export interface AnalysisPeriod {
+  errorTrend: {
+    at: string;
+    status: string;
+    errorType: string;
+    count: number;
+  }[];
   hourly: NamedCount[];
   from: string;
   to: string;

@@ -1,4 +1,5 @@
 export const toolCallStatuses: Record<string, string> = {
+  rejected: "已拒绝",
   running: "执行中",
   success: "成功",
   tool_error: "工具错误",
@@ -12,6 +13,7 @@ export const toolCallStatuses: Record<string, string> = {
 export function toolCallStatusColor(status: string) {
   if (status === "success") return "success" as const;
   if (["tool_error", "gateway_error"].includes(status)) return "error" as const;
-  if (["timeout", "input_required"].includes(status)) return "warning" as const;
+  if (["timeout", "input_required", "rejected"].includes(status))
+    return "warning" as const;
   return "neutral" as const;
 }

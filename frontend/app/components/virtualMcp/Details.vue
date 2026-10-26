@@ -1,59 +1,84 @@
 <script setup lang="ts">
+import { useExpansionWidth } from "~/composables/monitor/useExpansionWidth";
+const expansion = useTemplateRef<HTMLElement>("expansion");
+const expansionWidth = useExpansionWidth(expansion);
+import { useMonitorClient } from "~/composables/monitor/useMonitorClient";
+const monitorRequest = useMonitorClient();
 import type { VirtualMCP, VirtualMCPDetail } from "~/types/virtualMcp";
-
 const props = defineProps<{ virtualMcp: VirtualMCP; revision: number }>();
-const api = useVirtualMcpApi();
-const nuxt = useNuxtApp();
-const detail = ref<VirtualMCPDetail>();
-const loadingDetail = ref(true);
-const detailError = ref("");
-const tab = ref("info");
-const toolbarId = `virtual-mcp-toolbar-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
-// ProTable keeps collapsed expansion components alive. Defer refreshes until visible.
-const visible = ref(true);
-onActivated(() => {
-  visible.value = true;
-});
-onDeactivated(() => {
-  visible.value = false;
-});
-const visited = reactive(new Set(["info"]));
+const tab = ref("config"),
+  visible = ref(true);
+onActivated(() => (visible.value = true));
+onDeactivated(() => (visible.value = false));
+const visited = reactive(new Set(["config"]));
 watch(tab, (value) => visited.add(value), { flush: "sync" });
-const items = [
-  { label: "基本信息", value: "info", slot: "info" },
-  { label: "工具", value: "tools", slot: "tools" },
-  { label: "接入配置", value: "connect", slot: "connect" },
-  { label: "调用记录", value: "calls", slot: "calls" },
-];
+const toolbarId = `virtual-mcp-toolbar-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
+const detail = ref<VirtualMCPDetail>();
+const loading = ref(false),
+  error = ref("");
+let sequence = 0;
 async function loadDetail() {
-  loadingDetail.value = true;
-  detailError.value = "";
+  const request = ++sequence;
+  loading.value = true;
+  error.value = "";
   try {
-    const { data } = await nuxt.runWithContext(() =>
-      api.getById(props.virtualMcp.id),
+    const data = await monitorRequest<VirtualMCPDetail>(
+      `/virtual-mcps/${props.virtualMcp.id}`,
     );
-    if (data.value.error) detailError.value = data.value.error.message;
-    else detail.value = data.value.data;
+    if (request !== sequence) return;
+    detail.value = data;
   } catch (e) {
-    detailError.value = (e as Error).message || "读取入口详情失败";
+    if (request === sequence) error.value = (e as Error).message;
   } finally {
-    loadingDetail.value = false;
+    if (request === sequence) loading.value = false;
   }
 }
+const dirty = ref(true);
 watch(
-  () => [
-    props.virtualMcp.id,
-    props.virtualMcp.version,
-    props.virtualMcp.enabled,
-    props.revision,
-  ],
-  loadDetail,
+  () => [props.virtualMcp.version, props.revision],
+  () => {
+    dirty.value = true;
+    if (visible.value && tab.value === "config") {
+      dirty.value = false;
+      void loadDetail();
+    }
+  },
+);
+watch(
+  () => visible.value && tab.value === "config",
+  (active) => {
+    if (active && dirty.value) {
+      dirty.value = false;
+      void loadDetail();
+    }
+  },
   { immediate: true },
 );
+onBeforeUnmount(() => sequence++);
+const items = computed(() => [
+  { label: "接入", value: "config", slot: "config" },
+  { label: "调用", value: "calls", slot: "calls" },
+  { label: "事件", value: "events", slot: "events" },
+  {
+    label: "工具",
+    value: "tools",
+    slot: "tools",
+    badge: {
+      label: props.virtualMcp.effectiveToolCount,
+      color: "neutral" as const,
+      variant: "soft" as const,
+      size: "xs" as const,
+    },
+  },
+]);
 </script>
 <template>
   <div
-    class="min-w-0 overflow-hidden rounded-lg border border-default bg-default"
+    ref="expansion"
+    :style="{
+      maxWidth: expansionWidth == null ? undefined : `${expansionWidth}px`,
+    }"
+    class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
     <UTabs
       v-model="tab"
@@ -63,64 +88,61 @@ watch(
       class="min-w-0"
       :ui="{
         root: 'gap-0',
-        list: 'mb-0 min-h-12 flex-wrap gap-y-2 px-3 py-2 bg-muted/40',
-        indicator: 'bottom-0',
-        content: 'min-w-0 rounded-none',
+        list: 'monitor-expansion-tabs mb-0 min-h-11 items-center flex-wrap gap-x-1 gap-y-1 p-1 bg-default',
+        indicator: 'hidden',
+        trigger: 'monitor-expansion-tab px-3 text-sm font-medium',
+        content: 'monitor-expansion-content min-w-0 rounded-none',
       }"
     >
-      <template #list-trailing>
-        <div class="ml-auto flex flex-wrap items-center justify-end gap-3 pl-3">
-          <span v-if="tab === 'tools'" class="text-xs text-muted">
-            工具仅来自入口内的来源 Server
-          </span>
-          <span v-else-if="tab === 'calls'" class="text-xs text-muted">
-            仅显示经过此入口的调用
-          </span>
-          <div :id="toolbarId" class="flex items-center" />
-        </div>
-      </template>
-      <template #info>
-        <p v-if="loadingDetail" class="py-8 text-center text-muted">
-          加载中…
-        </p>
-        <UAlert
-          v-else-if="detailError"
-          color="error"
-          :description="detailError"
-        >
-          <template #actions>
-            <UButton label="重试" @click="loadDetail" />
-          </template>
-        </UAlert>
-        <VirtualMcpBasicInfo
-          v-else-if="detail"
-          :virtual-mcp="virtualMcp"
-          :detail="detail"
-        />
-      </template>
-      <template #tools>
-        <VirtualMcpTools
+      <template #list-trailing
+        ><div class="ml-auto flex items-center gap-3 pl-3 pr-2">
+          <span v-if="tab === 'calls'" class="text-xs text-muted"
+            >仅统计当前入口调用</span
+          >
+          <div :id="toolbarId" />
+          <MonitorRange v-if="tab === 'calls' || tab === 'events'" /></div
+      ></template>
+      <template v-for="mode in ['calls', 'events'] as const" :key="mode" #[mode]
+        ><MonitorPanel
+          v-if="visited.has(mode)"
+          :virtual-mcp-id="virtualMcp.id"
+          :mode="mode"
+          :active="visible && tab === mode"
+          :revision="revision"
+      /></template>
+      <template #tools
+        ><VirtualMcpTools
           v-if="visited.has('tools')"
           :virtual-mcp="virtualMcp"
           :revision="revision"
           :toolbar-target="`#${toolbarId}`"
           :active="visible && tab === 'tools'"
-        />
-      </template>
-      <template #connect>
-        <VirtualMcpConnect
-          v-if="visited.has('connect')"
-          :virtual-mcp="virtualMcp"
-        />
-      </template>
-      <template #calls>
-        <ToolCallRecords
-          v-if="visited.has('calls')"
+      /></template>
+      <template #config>
+        <MonitorPanel
+          v-if="visited.has('config')"
           :virtual-mcp-id="virtualMcp.id"
+          mode="config"
+          :active="visible && tab === 'config'"
           :revision="revision"
-          :toolbar-target="`#${toolbarId}`"
-          :active="visible && tab === 'calls'"
-        />
+        >
+          <div class="monitor-config-layout">
+            <div v-if="loading" class="monitor-section-card p-4">
+              <USkeleton class="h-44 w-full" />
+            </div>
+            <MonitorNotice
+              v-else-if="error"
+              :error="error"
+              @retry="loadDetail"
+            />
+            <VirtualMcpBasicInfo
+              v-else-if="detail"
+              :virtual-mcp="virtualMcp"
+              :detail="detail"
+            />
+            <VirtualMcpConnect :virtual-mcp="virtualMcp" />
+          </div>
+        </MonitorPanel>
       </template>
     </UTabs>
   </div>

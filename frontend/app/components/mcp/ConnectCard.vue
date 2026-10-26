@@ -1,22 +1,36 @@
 <script setup lang="ts">
 const props = withDefaults(
   defineProps<{
-    endpoint: string;
+    path: string;
     title?: string;
-    description?: string;
+    disabled?: boolean;
   }>(),
   {
     title: "统一接入地址",
-    description: "使用 Streamable HTTP。远程客户端需替换为可访问的域名或 IP。",
   },
 );
-const toast = useToast();
+import { useMonitorClient } from "~/composables/monitor/useMonitorClient";
+const request = useMonitorClient();
+const {
+  data: connection,
+  status,
+  refresh,
+} = useAsyncData("mcp-connection", () =>
+  request<{ baseURL: string }>("/mcp/connection"),
+);
+const endpoint = computed(() =>
+  connection.value?.baseURL ? `${connection.value.baseURL}${props.path}` : "",
+);
+const example = ref("0");
+const expanded = ref(false);
+const codeOpen = computed({
+  get: () => example.value !== "1" || expanded.value,
+  set: (value) => {
+    expanded.value = value;
+  },
+});
 const config = computed(() =>
-  JSON.stringify(
-    { mcpServers: { veken: { url: props.endpoint } } },
-    null,
-    2,
-  ),
+  JSON.stringify({ mcpServers: { veken: { url: endpoint.value } } }, null, 2),
 );
 const requestBody = {
   jsonrpc: "2.0",
@@ -31,81 +45,91 @@ const requestBody = {
 };
 const discover = computed(() =>
   [
-    `curl '${props.endpoint}'`,
+    `curl '${endpoint.value}'`,
     "  -H 'Content-Type: application/json'",
     "  -H 'Accept: application/json, text/event-stream'",
     "  -H 'MCP-Protocol-Version: 2026-07-28'",
     "  -H 'Mcp-Method: tools/list'",
-    `  -d '${JSON.stringify(requestBody)}'`,
+    `  -d '${JSON.stringify(requestBody, null, 2)}'`,
   ].join(" \\\n"),
 );
-async function copy(value: string) {
-  try {
-    await navigator.clipboard.writeText(value);
-    toast.add({ title: "已复制", color: "success" });
-  } catch {
-    toast.add({ title: "复制失败，请手动复制", color: "error" });
-  }
-}
 </script>
 
 <template>
-  <div class="min-w-0 space-y-6">
-    <UCard>
-      <template #header>
-        <h2 class="text-sm font-semibold">{{ title }}</h2>
-      </template>
-      <div class="flex min-w-0 items-center justify-between gap-3">
-        <code class="break-all text-sm text-primary">{{ endpoint }}</code>
+  <section
+    class="monitor-section-card mcp-connect-card"
+    aria-label="客户端接入配置"
+  >
+    <header class="monitor-section-heading">
+      <h4>
+        <span class="stat-icon"><UIcon name="i-lucide-plug" /></span>{{ title }}
+      </h4>
+      <UBadge
+        label="Streamable HTTP"
+        color="neutral"
+        variant="soft"
+        size="xs"
+      />
+    </header>
+    <div class="config-card-body">
+      <ProsePre
+        :code="endpoint"
+        :copy="{ disabled: !endpoint }"
+        :ui="{ root: 'my-0' }"
+        aria-label="MCP 接入地址"
+        ><code>{{ endpoint || "—" }}</code></ProsePre
+      >
+      <UAlert
+        v-if="disabled"
+        title="入口已停用，客户端暂不可访问"
+        color="warning"
+        variant="soft"
+        icon="i-lucide-circle-pause"
+        class="mt-3"
+      />
+      <div v-if="status === 'error'" class="mt-2">
         <UButton
-          icon="i-lucide-copy"
-          color="neutral"
-          variant="ghost"
-          aria-label="复制 MCP 地址"
-          @click="copy(endpoint)"
+          label="重试读取接入地址"
+          size="xs"
+          variant="link"
+          @click="refresh()"
         />
       </div>
-      <p class="mt-3 text-xs text-muted">{{ description }}</p>
-    </UCard>
-    <UCard>
-      <template #header>
-        <h2 class="text-sm font-semibold">客户端配置</h2>
-      </template>
-      <div class="code-heading">
-        <span class="text-muted">JSON 配置示例</span>
-        <UButton
-          icon="i-lucide-copy"
-          color="neutral"
-          variant="ghost"
-          aria-label="复制客户端配置"
-          @click="copy(config)"
-        />
-      </div>
-      <pre class="schema-code">{{ config }}</pre>
-      <p class="mt-3 text-xs text-muted">
-        客户端需支持 MCP 2026-07-28，配置字段以客户端文档为准。上游
-        Streamable HTTP 服务自动协商 2026-07-28、2025-11-25、2025-06-18 或
-        2025-03-26。
-      </p>
-    </UCard>
-    <UCard>
-      <template #header>
-        <h2 class="text-sm font-semibold">验证工具发现</h2>
-      </template>
-      <div class="code-heading">
-        <span class="text-muted">tools/list 请求</span>
-        <UButton
-          icon="i-lucide-copy"
-          color="neutral"
-          variant="ghost"
-          aria-label="复制发现工具请求"
-          @click="copy(discover)"
-        />
-      </div>
-      <pre class="schema-code">{{ discover }}</pre>
-      <p class="mt-3 text-xs text-muted">
-        工具名称包含来源命名空间，例如 demo__echo。
-      </p>
-    </UCard>
-  </div>
+    </div>
+    <div class="mcp-example-body">
+      <ProseCodeCollapse
+        v-model:open="codeOpen"
+        name="代码"
+        open-text="展开"
+        close-text="收起"
+        class="code-preview my-0 [&_pre]:pb-3"
+        :data-expanded="codeOpen"
+        :ui="{
+          footer:
+            example !== '1'
+              ? 'hidden'
+              : codeOpen
+                ? 'code-preview-footer static h-10 border-x border-b border-muted bg-muted'
+                : undefined,
+        }"
+      >
+        <ProseCodeGroup v-model="example">
+          <McpCodeBlock
+            label="客户端配置"
+            icon="i-lucide-braces"
+            :code="endpoint ? config : '—'"
+            language="json"
+            :disabled="!endpoint"
+          />
+          <McpCodeBlock
+            label="curl"
+            icon="i-lucide-terminal"
+            :code="endpoint ? discover : '—'"
+            language="shell"
+            :disabled="!endpoint"
+          />
+        </ProseCodeGroup>
+      </ProseCodeCollapse>
+    </div>
+  </section>
 </template>

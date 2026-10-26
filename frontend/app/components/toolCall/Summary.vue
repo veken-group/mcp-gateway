@@ -41,17 +41,38 @@ defineProps<{ record: ToolCall }>();
     >
     <DetailField
       v-for="metric in [
-        { label: '总耗时', value: record.durationMs },
-        { label: '连接耗时', value: record.connectDurationMs },
-        { label: '执行耗时', value: record.executeDurationMs },
+        { label: '总耗时', value: record.durationMs, started: true },
+        {
+          label: '排队耗时',
+          value: record.queueDurationMs,
+          started: record.timingVersion ? record.queueStarted : false,
+        },
+        {
+          label: '连接耗时',
+          value: record.connectDurationMs,
+          started: record.timingVersion
+            ? record.connectStarted
+            : ['connect', 'execute'].includes(record.phase),
+        },
+        {
+          label: '执行耗时',
+          value: record.executeDurationMs,
+          started: record.timingVersion
+            ? record.executeStarted
+            : record.phase === 'execute',
+        },
       ]"
       :key="metric.label"
       :label="metric.label"
     >
       <span class="font-semibold text-highlighted tabular-nums">{{
-        record.finishedAt ? metric.value : "—"
+        !metric.started ? "未执行" : record.finishedAt ? metric.value : "—"
       }}</span
-      ><span v-if="record.finishedAt" class="ml-1 text-xs text-muted">ms</span>
+      ><span
+        v-if="record.finishedAt && metric.started"
+        class="ml-1 text-xs text-muted"
+        >ms</span
+      >
     </DetailField>
     <DetailField label="开始时间 · 北京时间" icon="i-lucide-history"
       ><span class="tabular-nums">{{
@@ -72,10 +93,11 @@ defineProps<{ record: ToolCall }>();
       ><DetailCopyValue :value="record.callId" label="调用 ID"
     /></DetailField>
     <DetailField label="入口" icon="i-lucide-boxes">
-      <span v-if="record.virtualMcpId" class="flex min-w-0 flex-wrap items-center gap-2">
-        <span class="break-all">{{
-          record.virtualMcpName || "虚拟 MCP"
-        }}</span>
+      <span
+        v-if="record.virtualMcpId"
+        class="flex min-w-0 flex-wrap items-center gap-2"
+      >
+        <span class="break-all">{{ record.virtualMcpName || "虚拟 MCP" }}</span>
         <DetailCopyValue
           v-if="record.virtualMcpSlug"
           :value="record.virtualMcpSlug"

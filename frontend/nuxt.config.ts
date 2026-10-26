@@ -5,7 +5,7 @@ export default defineNuxtConfig({
   modules: ["@nuxt/ui", "@vueuse/nuxt", "@nuxtjs/i18n", "v-nuxt-ui"],
   css: ["~/assets/css/main.css"],
   vNuxtUI: { prefix: "Pro", api: true },
-  ui: { fonts: false },
+  ui: { fonts: false, prose: true },
   // Include the library's icons in the static bundle as well as app icons.
   icon: {
     provider: "none",

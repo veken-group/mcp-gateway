@@ -3,12 +3,16 @@ import { UButton } from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { AnalysisPeriod, CallGroup } from "~/types/analysis";
 import { numberText, percentText, durationText } from "~/utils/analysis/format";
-const props = defineProps<{ period: AnalysisPeriod; performance?: boolean }>();
+const props = defineProps<{
+  period: AnalysisPeriod;
+  performance?: boolean;
+  initialKind?: "server" | "tool";
+}>();
 const emit = defineEmits<{
   focusServer: [number];
   focusTool: [string, number];
 }>();
-const kind = ref("server");
+const kind = ref(props.initialKind || "server");
 const metric = ref(props.performance ? "p95Ms" : "total");
 const page = ref(1);
 const search = ref("");

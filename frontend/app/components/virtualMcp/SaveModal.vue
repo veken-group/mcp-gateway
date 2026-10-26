@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import * as z from "zod";
+import { ProFormSaveModalTemplateConfirmUpdateModal } from "#components";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type {
   VirtualMCP,
@@ -18,7 +19,7 @@ const api = useVirtualMcpApi();
 const props = defineProps<{ model: Partial<VirtualMCP> }>();
 const emit = defineEmits<{ close: [boolean] }>();
 const template = useTemplateRef("template");
-const { oldValues, newValues } = useFormValues(
+const { newValues } = useFormValues(
   toRef(() => props.model),
   {
     id: 0,
@@ -27,6 +28,18 @@ const { oldValues, newValues } = useFormValues(
     description: "",
     enabled: true,
   },
+);
+const protection = ref(props.model.protection ?? {});
+const tab = ref("basic");
+const tabs = [
+  { label: "基本配置", value: "basic", slot: "basic" },
+  { label: "调用保护", value: "protection", slot: "protection" },
+];
+const initialValues = ref<Partial<VirtualMCP>>(
+  JSON.parse(JSON.stringify(newValues.value)),
+);
+const confirmModal = useOverlay().create(
+  ProFormSaveModalTemplateConfirmUpdateModal,
 );
 const isEdit = computed(() => !!props.model.id);
 const detail = ref<VirtualMCPDetail>();
@@ -73,11 +86,18 @@ const fields = computed<VFormFieldProps[]>(() => [
       ),
   },
   {
+    name: "enabled",
+    label: "允许客户端访问",
+    type: "button-switch",
+    colSpan: "12",
+    zodType: z.boolean(),
+  },
+  {
     name: "slug",
     label: "入口标识",
     required: false,
     type: "input",
-    colSpan: "12",
+    colSpan: "24",
     placeholder: "留空自动派生",
     disabled: isEdit.value,
     help: slugHelp.value,
@@ -98,14 +118,6 @@ const fields = computed<VFormFieldProps[]>(() => [
             "slug 需以小写字母开头，仅含小写字母、数字和短横线，最长 48 位；纯中文名称请手动填写",
         },
       ),
-  },
-  {
-    name: "enabled",
-    label: "允许客户端访问",
-    type: "switch",
-    colSpan: "24",
-    required: false,
-    zodType: z.boolean(),
   },
 ]);
 
@@ -143,6 +155,7 @@ async function load() {
       }
       const value = data.value.data;
       detail.value = value;
+      protection.value = value.protection ?? {};
       Object.assign(newValues.value, {
         id: value.id,
         name: value.name,
@@ -150,6 +163,7 @@ async function load() {
         description: value.description,
         enabled: value.enabled,
       });
+      initialValues.value = JSON.parse(JSON.stringify(newValues.value));
       sources.value = value.sources.map((source) => ({
         serverId: source.serverId,
         mode: source.mode,
@@ -182,6 +196,40 @@ async function load() {
 }
 onMounted(load);
 
+async function save(event: Event) {
+  event.preventDefault();
+  if (submitting.value) return;
+  try {
+    await template.value?.validate();
+  } catch {
+    tab.value = "basic";
+    return;
+  }
+  if (isEdit.value) {
+    const current = newValues.value as Record<string, unknown>;
+    const initial = initialValues.value as Record<string, unknown>;
+    const diffItems = fields.value
+      .filter(
+        (field) => field.name && current[field.name] !== initial[field.name],
+      )
+      .map((field) => ({
+        fieldName: field.name!,
+        oldValue: initial[field.name!],
+        newValue: current[field.name!],
+      }));
+    if (
+      diffItems.length &&
+      !(await confirmModal.open({
+        fields: fields.value,
+        diffItems,
+        oldModelValue: initialValues.value,
+        newModelValue: newValues.value,
+      }).result)
+    )
+      return;
+  }
+  if (await submit()) emit("close", true);
+}
 async function submit() {
   error.value = "";
   if (submitting.value) return false;
@@ -234,6 +282,7 @@ async function submit() {
       description: value.description?.trim() || "",
       enabled: value.enabled !== false,
       sources: built,
+      protection: protection.value,
       ...(isEdit.value
         ? { version: detail.value?.version ?? props.model.version }
         : {}),
@@ -255,6 +304,7 @@ async function submit() {
     });
     return true;
   } catch (e) {
+    tab.value = "basic";
     error.value = (e as Error).message || "保存失败";
     return false;
   } finally {
@@ -264,54 +314,92 @@ async function submit() {
 </script>
 
 <template>
-  <ProFormSaveModalTemplate
-    ref="template"
-    title="虚拟 MCP"
+  <UModal
+    :title="`${isEdit ? '更新' : '创建'}虚拟 MCP`"
     description="设置入口信息，选择要提供的工具。"
-    :on-close="(ok) => emit('close', ok)"
-    :on-submit="submit"
-    :model-value="newValues"
-    :old-model-value="oldValues"
-    :fields="fields"
-    @update:model-value="
-      (value: Partial<VirtualMCP>) => Object.assign(newValues, value)
-    "
+    :close="{ onClick: () => emit('close', false) }"
+    :dismissible="false"
   >
-    <template #after-form>
-      <div class="mt-6 space-y-4">
-        <p v-if="loading" class="text-sm text-muted">正在读取入口配置…</p>
-        <UAlert
-          v-if="loadError"
-          color="error"
-          variant="soft"
-          title="入口配置读取失败"
-          :description="loadError"
-        />
-        <section v-else-if="!loading" class="space-y-4">
-          <VirtualMcpSourcesEditor
-            v-model="sources"
-            :servers="servers"
-            :existing="detail?.sources ?? []"
+    <template #body>
+      <p v-if="loading" class="text-sm text-muted">正在读取入口配置…</p>
+      <UAlert
+        v-if="loadError"
+        color="error"
+        variant="soft"
+        title="入口配置读取失败"
+        :description="loadError"
+      />
+      <UTabs
+        v-model="tab"
+        :items="tabs"
+        size="sm"
+        :unmount-on-hide="false"
+        class="w-full"
+        :ui="{ content: 'pt-4' }"
+      >
+        <template #basic>
+          <ProForm
+            ref="template"
+            :model-value="newValues"
+            :fields="fields"
+            :loading="submitting"
+            @update:model-value="
+              (value: Partial<VirtualMCP>) => Object.assign(newValues, value)
+            "
+            @trigger-submit="save"
           />
-          <UFormField label="描述" name="description">
-            <UTextarea
-              v-model="newValues.description"
-              :rows="2"
-              autoresize
-              class="w-full"
-              :disabled="submitting"
-              aria-label="描述"
+          <section v-if="!loading && !loadError" class="mt-6 space-y-4">
+            <VirtualMcpSourcesEditor
+              v-model="sources"
+              :servers="servers"
+              :existing="detail?.sources ?? []"
             />
-          </UFormField>
-          <UAlert
-            v-if="error"
-            color="error"
-            variant="soft"
-            title="操作未完成"
-            :description="error"
+            <UFormField label="描述" name="description">
+              <UTextarea
+                v-model="newValues.description"
+                :rows="2"
+                autoresize
+                class="w-full"
+                :disabled="submitting"
+                aria-label="描述"
+              />
+            </UFormField>
+          </section>
+        </template>
+        <template #protection>
+          <CallProtectionFields
+            v-model="protection"
+            :bordered="false"
+            :collapsible="false"
           />
-        </section>
-      </div>
+        </template>
+      </UTabs>
+      <UAlert
+        v-if="error"
+        class="mt-4"
+        color="error"
+        variant="soft"
+        title="操作未完成"
+        :description="error"
+      />
     </template>
-  </ProFormSaveModalTemplate>
+    <template #footer>
+      <UButton
+        label="取消"
+        color="neutral"
+        variant="subtle"
+        icon="i-lucide-x"
+        @click="emit('close', false)"
+      />
+      <UButton
+        :label="isEdit ? '更新' : '创建'"
+        :icon="
+          isEdit ? 'i-lucide-clipboard-pen-line' : 'i-lucide-clipboard-plus'
+        "
+        :loading="submitting"
+        :disabled="loading || !!loadError"
+        @click="save"
+      />
+    </template>
+  </UModal>
 </template>
