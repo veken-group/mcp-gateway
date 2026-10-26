@@ -86,7 +86,7 @@ func parseRetryAfter(value string) time.Duration {
 
 // Probe only performs read-only protocol operations on a new short-lived session.
 func Probe(ctx context.Context, server *model.Server, method string) (actual, version string, err error) {
-	session, transport, err := connect(ctx, server, nil)
+	session, transport, err := connect(ctx, server, nil, ctx)
 	if err != nil {
 		return method, "", err
 	}

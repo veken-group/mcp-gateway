@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
+	"github.com/veken/veken-mcp-gateway/internal/protection"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -37,6 +38,14 @@ func errorInfo(err error) (status, kind, summary string, code int64) {
 		status, kind, summary = "timeout", "timeout", "上游响应超时，执行结果未知"
 	} else if errors.Is(err, context.Canceled) {
 		status, kind, summary = "cancelled", "cancelled", "调用已取消，执行结果未知"
+	}
+	var limited *protection.Error
+	if errors.As(err, &limited) {
+		kind, summary = limited.Kind, limited.Message
+		status = "rejected"
+		if kind == "queue_timeout" {
+			status = "timeout"
+		}
 	}
 	return
 }

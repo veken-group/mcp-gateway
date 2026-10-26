@@ -1,0 +1,80 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/protection"
+	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"time"
+)
+
+func protectionJSON(p model.CallProtection) string { b, _ := json.Marshal(p); return string(b) }
+func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorder, cfg *infra.Cfg) (*Gateway, error) {
+	g, err := New(r, h, calls)
+	if err != nil {
+		return nil, err
+	}
+	g.ProtectionDefaults = cfg.CallProtection
+	return g, nil
+}
+func (s *Gateway) CallProtectionDefaults() model.CallProtectionPolicy {
+	if s.ProtectionDefaults.MaxConcurrent == 0 {
+		return model.DefaultCallProtection()
+	}
+	return s.ProtectionDefaults
+}
+func (s *Gateway) validateProtection(p *model.CallProtection) error {
+	if p == nil {
+		return nil
+	}
+	if err := p.Resolve(s.CallProtectionDefaults()).Validate(); err != nil {
+		return ValidationError{err.Error()}
+	}
+	return nil
+}
+func (s *Gateway) protectionScopes(server *model.Server, virtual *model.VirtualMCP) []protection.Scope {
+	defaults := s.CallProtectionDefaults()
+	scopes := []protection.Scope{{Key: fmt.Sprintf("server:%d", server.Id), Policy: server.Protection.Resolve(defaults)}}
+	if virtual != nil {
+		scopes = append(scopes, protection.Scope{Key: fmt.Sprintf("virtual:%d", virtual.Id), Policy: virtual.Protection.Resolve(defaults)})
+	}
+	return scopes
+}
+func (s *Gateway) acquireProtected(ctx context.Context, scopes []protection.Scope, serverID uint, toolName ...string) (func(), error) {
+	s.initProtection()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.breakers.Check(serverID); err != nil {
+		return nil, err
+	}
+	if len(toolName) > 0 {
+		return s.limiter.AcquireTool(ctx, scopes, toolName[0])
+	}
+	return s.limiter.Acquire(ctx, scopes)
+}
+
+func (s *Gateway) initProtection() {
+	s.limiterOnce.Do(func() {
+		s.limiter = protection.New()
+		s.breakers = protection.NewBreakers()
+		s.breakers.OnTransition = func(id uint, kind protection.Transition, callID string) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			var server model.Server
+			s.Repo.DB.WithContext(ctx).Select("name").First(&server, id)
+			name := ""
+			if server.Name != nil {
+				name = *server.Name
+			}
+			event := model.CircuitEvent{ServerName: name, CallId: callID, ServerId: id, RunId: s.Repo.HealthRunId, Kind: string(kind), OccurredAt: time.Now().UTC()}
+			if err := s.Repo.DB.WithContext(ctx).Create(&event).Error; err != nil {
+				s.Calls.Event(ctx, "mcp.circuit.persistence_failed", true)
+			}
+		}
+	})
+}

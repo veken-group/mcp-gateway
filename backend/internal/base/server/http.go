@@ -65,10 +65,9 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 	go func() {
 		defer close(workerDone)
 		var workers sync.WaitGroup
-		workers.Add(3)
+		workers.Add(2)
 		go func() { defer workers.Done(); hs.toolSync.Run(workerCtx) }()
 		go func() { defer workers.Done(); hs.health.Run(workerCtx) }()
-		go func() { defer workers.Done(); hs.calls.Run(workerCtx) }()
 		workers.Wait()
 	}()
 	defer func() { stopWorker(); <-workerDone }()

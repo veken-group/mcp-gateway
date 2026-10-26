@@ -65,6 +65,7 @@ func (h *Health) Observe(ctx context.Context, server *model.Server, seq uint64, 
 	err := h.repo.ApplyHealth(persistCtx, server, seq, func(state *model.ServerHealthState) *model.ServerHealthEvent {
 		old := state.Status
 		outage := state.UnhealthySince
+		firstFailure := state.FirstFailureAt
 		if probeErr == nil {
 			state.LastHealthyAt = &now
 			state.ConsecutiveFailures = 0
@@ -137,6 +138,9 @@ func (h *Health) Observe(ctx context.Context, server *model.Server, seq uint64, 
 			eventOutage = outage
 		}
 		event := &model.ServerHealthEvent{CheckOutcome: outcome, EventType: kind, Source: source, FromStatus: old, ToStatus: state.Status, OccurredAt: now, DurationMs: duration, ErrorCategory: state.ErrorCategory, ErrorMessage: state.ErrorMessage, UnhealthySince: eventOutage}
+		if kind == "recovered" {
+			event.RecoveryStartedAt = firstFailure
+		}
 		if state.Status == "healthy" && outage != nil {
 			d := now.Sub(*outage).Milliseconds()
 			event.OutageDurationMs = &d

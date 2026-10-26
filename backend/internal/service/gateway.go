@@ -16,6 +16,7 @@ import (
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/protection"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -36,10 +37,15 @@ type ValidationError struct{ Message string }
 func (e ValidationError) Error() string { return e.Message }
 
 type Gateway struct {
-	Repo   *repo.Gateway
-	Health *Health
-	Calls  *observation.Recorder
-	mu     sync.Mutex
+	Repo               *repo.Gateway
+	Health             *Health
+	Calls              *observation.Recorder
+	mu                 sync.Mutex
+	processStartedAt   time.Time
+	ProtectionDefaults model.CallProtectionPolicy
+	limiterOnce        sync.Once
+	limiter            *protection.Limiter
+	breakers           *protection.Breakers
 }
 
 func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway, error) {
@@ -48,7 +54,10 @@ func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway
 	if err := r.RecoverSyncRecords(ctx); err != nil {
 		return nil, err
 	}
-	return &Gateway{Repo: r, Health: health, Calls: calls}, nil
+	if err := r.RecoverCircuitEvents(ctx); err != nil {
+		return nil, err
+	}
+	return &Gateway{Repo: r, Health: health, Calls: calls, processStartedAt: time.Now().UTC()}, nil
 }
 
 func validateInput(in *model.ServerInput) error {
@@ -90,6 +99,9 @@ func validateInput(in *model.ServerInput) error {
 }
 
 func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*model.Server, error) {
+	if err := s.validateProtection(in.Protection); err != nil {
+		return nil, err
+	}
 	if err := validateInput(&in); err != nil {
 		return nil, err
 	}
@@ -128,6 +140,9 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		b, _ := json.Marshal(*in.Headers)
 		headersChanged = server.Headers != string(b)
 		server.Headers = string(b)
+	}
+	if in.Protection != nil {
+		server.Protection = *in.Protection
 	}
 	server.Name = &in.Name
 	server.Namespace = &in.Namespace
@@ -172,7 +187,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
 			if result != nil {
 				return result
 			}
@@ -233,6 +248,9 @@ func GatewayName(namespace, name string) string {
 	return model.GatewayName(namespace, name)
 }
 func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int, string, error) {
+	if err := s.validateProtection(in.Protection); err != nil {
+		return 0, "", err
+	}
 	if err := validateInput(&in); err != nil {
 		return 0, "", err
 	}
@@ -342,7 +360,7 @@ func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
 			if err != nil || !server.Enabled || !current.Enabled {
 				return nil, errors.New("工具或所属 Server 已停用")
 			}
-			return s.routeToolCall(ctx, request, current, server)
+			return s.routeToolCall(ctx, request, current, server, nil)
 		})
 	}
 	gateway.AddReceivingMiddleware(s.Calls.Middleware)
@@ -351,26 +369,68 @@ func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
 
 // routeToolCall owns the shared upstream connection and call path for both the
 // unified and virtual endpoints. Callers must validate enabled/membership first.
-func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolRequest, tool model.Tool, server *model.Server) (*mcp.CallToolResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolRequest, tool model.Tool, server *model.Server, virtual *model.VirtualMCP) (*mcp.CallToolResult, error) {
+	scopes := s.protectionScopes(server, virtual)
+	policy := scopes[0].Policy
+	for _, scope := range scopes[1:] {
+		policy.ConnectTimeoutMs = min(policy.ConnectTimeoutMs, scope.Policy.ConnectTimeoutMs)
+		policy.ExecuteTimeoutMs = min(policy.ExecuteTimeoutMs, scope.Policy.ExecuteTimeoutMs)
+		policy.TotalTimeoutMs = min(policy.TotalTimeoutMs, scope.Policy.TotalTimeoutMs)
+	}
+	// Total deadline includes time already spent validating and resolving the tool.
+	deadline := s.Calls.StartedAt(ctx).Add(time.Duration(policy.TotalTimeoutMs) * time.Millisecond)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	s.Calls.Route(ctx, &tool, server)
+	queueStart := time.Now()
+	queueCtx, queueSpan := s.Calls.Phase(ctx, "mcp.admission.wait")
+	release, err := s.acquireProtected(queueCtx, scopes, server.Id, tool.GatewayName)
+	s.Calls.Queued(ctx, time.Since(queueStart), err)
+	observation.EndPhase(queueSpan, err)
+	if err != nil {
+		return nil, err
+	}
+
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	complete, err := s.breakers.Begin(server.Id, s.Calls.CallID(ctx))
+	if err != nil {
+		return nil, err
+	}
+	outcome := protection.Neutral
+	defer func() {
+		if transition := complete(outcome); transition != "" {
+			attrs := []attribute.KeyValue{attribute.Int("veken.mcp.server.id", int(server.Id)), attribute.String("veken.mcp.namespace", *server.Namespace), attribute.String("circuit.transition", string(transition))}
+			s.Calls.Event(ctx, "mcp.circuit."+string(transition), transition == protection.CircuitOpened, attrs...)
+			trace.SpanFromContext(ctx).AddEvent("circuit."+string(transition), trace.WithAttributes(attrs...))
+		}
+	}()
 	var forwarded http.Header
 	if request.Extra != nil {
 		forwarded = request.Extra.Header
 	}
-	s.Calls.Route(ctx, &tool, server)
+	s.Calls.Connecting(ctx)
 	connectStart := time.Now()
-	connectCtx, connectSpan := s.Calls.Phase(ctx, "mcp.upstream.connect")
-	session, err := mcpclient.Connect(connectCtx, server, forwarded)
+	connectCtx, connectCancel := context.WithTimeout(ctx, time.Duration(policy.ConnectTimeoutMs)*time.Millisecond)
+	connectCtx, connectSpan := s.Calls.Phase(connectCtx, "mcp.upstream.connect")
+	session, err := mcpclient.Connect(connectCtx, ctx, server, forwarded)
+	connectCancel()
 	observation.EndPhase(connectSpan, err)
 	if err != nil {
 		s.Calls.ConnectFailed(ctx, time.Since(connectStart))
+		if !errors.Is(err, context.Canceled) && ctx.Err() != context.Canceled {
+			outcome = protection.Failed
+		}
 		return nil, err
 	}
 	defer session.Close()
 	s.Calls.Connected(ctx, time.Since(connectStart))
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
-	callCtx, span := s.Calls.Upstream(ctx, tool.Name)
+	callCtx, callCancel := context.WithTimeout(ctx, time.Duration(policy.ExecuteTimeoutMs)*time.Millisecond)
+	defer callCancel()
+	callCtx, span := s.Calls.Upstream(callCtx, tool.Name)
 	meta := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(callCtx, meta)
 	requestMeta := mcp.Meta{}
@@ -379,6 +439,18 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	}
 	executeStart := time.Now()
 	result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{Name: tool.Name, Arguments: request.Params.Arguments, Meta: requestMeta})
+	// SDK errors can hide a wrapped cancellation; retain the stage's deadline cause.
+	if callErr != nil && callCtx.Err() != nil {
+		callErr = callCtx.Err()
+	}
+
+	if ctx.Err() != context.Canceled {
+		if errors.Is(callErr, context.DeadlineExceeded) {
+			outcome = protection.Failed
+		} else if callErr == nil && result != nil && !result.IsError && !result.NeedsInput() {
+			outcome = protection.Successful
+		}
+	}
 	s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
 	observation.EndUpstream(span, result, callErr)
 	return result, callErr

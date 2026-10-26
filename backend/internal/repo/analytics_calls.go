@@ -2,6 +2,7 @@ package repo
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
@@ -30,7 +31,7 @@ func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.Ca
 	case "tool":
 		expr = "CAST(server_id AS TEXT)||':'||gateway_tool_name"
 	}
-	base := callScope(tx, q).Select(expr+` AS group_key,server_id,server_name,gateway_tool_name,status,phase,duration_ms,connect_duration_ms,execute_duration_ms,finished_at`, args...)
+	base := callScope(tx, q).Select(expr+` AS group_key,server_id,server_name,gateway_tool_name,status,phase,queue_started,queue_duration_ms,duration_ms,connect_duration_ms,execute_duration_ms,finished_at`, args...)
 	out := []model.CallGroup{}
 	// Nearest-rank percentiles are calculated by SQLite over all retained samples,
 	// never by averaging percentiles or sampling a page of records.
@@ -39,17 +40,19 @@ func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.Ca
  FROM f WHERE finished_at IS NOT NULL AND status NOT IN ('running','interrupted')
  ), percentiles AS (
  SELECT group_key,MAX(CASE WHEN rn=CAST((n*50+99)/100 AS INTEGER) THEN duration_ms END) AS p50_ms,
+ MAX(CASE WHEN rn=CAST((n*90+99)/100 AS INTEGER) THEN duration_ms END) AS p90_ms,
  MAX(CASE WHEN rn=CAST((n*95+99)/100 AS INTEGER) THEN duration_ms END) AS p95_ms,
  MAX(CASE WHEN rn=CAST((n*99+99)/100 AS INTEGER) THEN duration_ms END) AS p99_ms
  FROM ranked GROUP BY group_key)
  SELECT f.group_key AS key,MAX(f.server_id) AS server_id,MAX(f.server_name) AS server_name,MAX(f.gateway_tool_name) AS tool_name,
  COUNT(*) AS total,SUM(status='success') AS success,SUM(status IN ('tool_error','gateway_error','timeout')) AS failed,
- SUM(status='running') AS running,SUM(status='cancelled') AS cancelled,SUM(status='interrupted') AS interrupted,SUM(status='input_required') AS input_required,
+ SUM(status='rejected') AS rejected,SUM(status='running') AS running,SUM(status='cancelled') AS cancelled,SUM(status='interrupted') AS interrupted,SUM(status='input_required') AS input_required,
  SUM(finished_at IS NOT NULL AND status NOT IN ('running','interrupted')) AS latency_samples,
  AVG(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') THEN duration_ms END) AS avg_ms,
+ AVG(CASE WHEN finished_at IS NOT NULL AND queue_started THEN queue_duration_ms END) AS queue_avg_ms,
  AVG(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') AND phase IN ('connect','execute') THEN connect_duration_ms END) AS connect_avg_ms,
  AVG(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') AND phase='execute' THEN execute_duration_ms END) AS execute_avg_ms,
- MAX(p.p50_ms) AS p50_ms,MAX(p.p95_ms) AS p95_ms,MAX(p.p99_ms) AS p99_ms
+ MAX(p.p50_ms) AS p50_ms,MAX(p.p90_ms) AS p90_ms,MAX(p.p95_ms) AS p95_ms,MAX(p.p99_ms) AS p99_ms
  FROM f LEFT JOIN percentiles p ON f.group_key=p.group_key GROUP BY f.group_key ORDER BY total DESC,key ASC`
 	err := tx.Raw(sql, base).Scan(&out).Error
 	for i := range out {
@@ -59,7 +62,7 @@ func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.Ca
 }
 func analysisErrors(tx *gorm.DB, q model.AnalysisQuery) ([]model.ErrorGroup, error) {
 	out := []model.ErrorGroup{}
-	e := callScope(tx, q).Select("status,error_type,COUNT(*) AS count").Where("status IN ('tool_error','gateway_error','timeout')").Group("status,error_type").Order("count DESC,status,error_type").Scan(&out).Error
+	e := callScope(tx, q).Select("status,error_type,COUNT(*) AS count").Where("status IN ('tool_error','gateway_error','timeout','rejected','cancelled','interrupted')").Group("status,error_type").Order("count DESC,status,error_type").Scan(&out).Error
 	return out, e
 }
 func analysisLatency(tx *gorm.DB, q model.AnalysisQuery) ([]model.LatencyBand, error) {
@@ -86,4 +89,18 @@ func analysisLatency(tx *gorm.DB, q model.AnalysisQuery) ([]model.LatencyBand, e
 		out = append(out, b)
 	}
 	return out, e
+}
+
+func analysisErrorTrend(tx *gorm.DB, q model.AnalysisQuery) ([]model.ErrorPoint, error) {
+	var rows []struct {
+		Bucket int64
+		model.ErrorGroup
+	}
+	base := callScope(tx, q).Where("status IN ('tool_error','gateway_error','timeout','rejected','cancelled','interrupted')")
+	err := base.Select(bucketSQL+" AS bucket,status,error_type,COUNT(*) AS count", bucketArgs(q)...).Group("bucket,status,error_type").Order("bucket,error_type").Scan(&rows).Error
+	out := make([]model.ErrorPoint, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, model.ErrorPoint{At: q.From.Add(time.Duration(r.Bucket*q.BucketSeconds) * time.Second), ErrorGroup: r.ErrorGroup})
+	}
+	return out, err
 }

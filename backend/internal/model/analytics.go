@@ -4,6 +4,7 @@ import "time"
 
 // Analysis is computed on demand from retained raw records. No aggregate is persisted.
 type AnalysisQuery struct {
+	VirtualMCPId  uint      `json:"virtualMcpId"`
 	From          time.Time `json:"from"`
 	To            time.Time `json:"to"`
 	ServerIds     []uint    `json:"serverIds"`
@@ -12,6 +13,8 @@ type AnalysisQuery struct {
 	Compare       bool      `json:"compare"`
 }
 type CallStats struct {
+	Rejected       int64    `json:"rejected"`
+	QueueAvgMs     *float64 `json:"queueAvgMs"`
 	Total          int64    `json:"total"`
 	Success        int64    `json:"success"`
 	Failed         int64    `json:"failed"`
@@ -23,6 +26,7 @@ type CallStats struct {
 	LatencySamples int64    `json:"latencySamples"`
 	AvgMs          *float64 `json:"avgMs"`
 	P50Ms          *float64 `json:"p50Ms"`
+	P90Ms          *float64 `json:"p90Ms"`
 	P95Ms          *float64 `json:"p95Ms"`
 	P99Ms          *float64 `json:"p99Ms"`
 	ConnectAvgMs   *float64 `json:"connectAvgMs"`
@@ -39,6 +43,10 @@ type CallPoint struct {
 	At    time.Time `json:"at"`
 	Until time.Time `json:"until"`
 	CallStats
+}
+type ErrorPoint struct {
+	At time.Time `json:"at"`
+	ErrorGroup
 }
 type ErrorGroup struct {
 	Status    string `json:"status"`
@@ -119,17 +127,18 @@ type SyncAnalysis struct {
 	Sources []NamedCount `json:"sources"`
 }
 type AnalysisPeriod struct {
-	Hourly  []NamedCount   `json:"hourly"`
-	From    time.Time      `json:"from"`
-	To      time.Time      `json:"to"`
-	Calls   CallStats      `json:"calls"`
-	Trend   []CallPoint    `json:"trend"`
-	Servers []CallGroup    `json:"servers"`
-	Tools   []CallGroup    `json:"tools"`
-	Errors  []ErrorGroup   `json:"errors"`
-	Latency []LatencyBand  `json:"latency"`
-	Health  HealthAnalysis `json:"health"`
-	Sync    SyncAnalysis   `json:"sync"`
+	ErrorTrend []ErrorPoint   `json:"errorTrend"`
+	Hourly     []NamedCount   `json:"hourly"`
+	From       time.Time      `json:"from"`
+	To         time.Time      `json:"to"`
+	Calls      CallStats      `json:"calls"`
+	Trend      []CallPoint    `json:"trend"`
+	Servers    []CallGroup    `json:"servers"`
+	Tools      []CallGroup    `json:"tools"`
+	Errors     []ErrorGroup   `json:"errors"`
+	Latency    []LatencyBand  `json:"latency"`
+	Health     HealthAnalysis `json:"health"`
+	Sync       SyncAnalysis   `json:"sync"`
 }
 type AnalysisCoverage struct {
 	CallsSince        *time.Time `json:"callsSince"`

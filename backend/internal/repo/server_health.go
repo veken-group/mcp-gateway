@@ -106,7 +106,3 @@ func (r *Gateway) healthSummarySQL(now time.Time) (string, []any) {
 	args := []any{r.HealthCfg.Enabled, r.HealthRunId, now}
 	return `CASE WHEN (` + reason + `)='' THEN COALESCE(hs.status,'unknown') ELSE 'unknown' END AS health_status,` + reason + ` AS health_display_reason,hs.last_checked_at AS last_health_checked_at`, append(append([]any{}, args...), args...)
 }
-func (r *Gateway) CleanHealthEvents(ctx context.Context, before time.Time) error {
-	// Bounded deletion; repeated on later sweeps if the backlog is large.
-	return r.DB.WithContext(ctx).Exec("DELETE FROM mcp_server_health_events WHERE id IN (SELECT id FROM mcp_server_health_events WHERE occurred_at < ? ORDER BY id LIMIT 500)", before).Error
-}

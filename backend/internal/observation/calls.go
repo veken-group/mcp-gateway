@@ -64,7 +64,7 @@ func (r *Recorder) Middleware(next mcp.MethodHandler) mcp.MethodHandler {
 		if !trace.SpanContextFromContext(parent).IsValid() && req.GetExtra() != nil {
 			parent = propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(req.GetExtra().Header))
 		}
-		call := &callState{started: time.Now(), record: model.ToolCallRecord{ToolCallRow: model.ToolCallRow{CallId: rand.Text(), GatewayToolName: bounded(params.Name, 256), StartedAt: time.Now().UTC(), Status: "running", Phase: "validate"}}}
+		call := &callState{started: time.Now(), record: model.ToolCallRecord{ToolCallRow: model.ToolCallRow{TimingVersion: 1, CallId: rand.Text(), GatewayToolName: bounded(params.Name, 256), StartedAt: time.Now().UTC(), Status: "running", Phase: "validate"}}}
 		if p := trace.SpanContextFromContext(parent); p.IsValid() {
 			call.record.TraceId = p.TraceID().String()
 			call.record.ParentSpanId = p.SpanID().String()
@@ -117,7 +117,8 @@ func (r *Recorder) Route(ctx context.Context, tool *model.Tool, server *model.Se
 	c.record.ServerName = bounded(*server.Name, 100)
 	c.record.Namespace = *server.Namespace
 	c.record.UpstreamToolName = bounded(tool.Name, 256)
-	c.record.Phase = "connect"
+	c.record.Phase = "queue"
+	c.record.QueueStarted = true
 	span := trace.SpanFromContext(ctx)
 	span.SetName("tools/call " + tool.GatewayName)
 	spanAttrs := []attribute.KeyValue{attribute.String("gen_ai.tool.name", tool.GatewayName), attribute.Int("veken.mcp.server.id", int(server.Id)), attribute.String("veken.mcp.server.name", *server.Name), attribute.String("veken.mcp.namespace", *server.Namespace), attribute.String("veken.mcp.entry.type", entryType(c.record))}
@@ -126,6 +127,32 @@ func (r *Recorder) Route(ctx context.Context, tool *model.Tool, server *model.Se
 	}
 	span.SetAttributes(spanAttrs...)
 	r.persist(ctx, &c.record)
+}
+
+// StartedAt returns the actual call start so routing work counts toward the total deadline.
+func (r *Recorder) StartedAt(ctx context.Context) time.Time {
+	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
+		return c.started
+	}
+	return time.Now()
+}
+func (r *Recorder) Queued(ctx context.Context, elapsed time.Duration, err error) {
+	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
+		c.record.QueueDurationMs = elapsed.Milliseconds()
+		status := "success"
+		if err != nil {
+			status = "error"
+			c.record.OutcomeKnown = true
+		}
+		r.stage(ctx, c, "queue", status, elapsed)
+	}
+}
+func (r *Recorder) Connecting(ctx context.Context) {
+	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
+		c.record.Phase = "connect"
+		c.record.ConnectStarted = true
+		r.persist(ctx, &c.record)
+	}
 }
 func (r *Recorder) ConnectFailed(ctx context.Context, elapsed time.Duration) {
 	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
@@ -138,6 +165,7 @@ func (r *Recorder) Connected(ctx context.Context, elapsed time.Duration) {
 		c.record.ConnectDurationMs = elapsed.Milliseconds()
 		r.stage(ctx, c, "connect", "success", elapsed)
 		c.record.Phase = "execute"
+		c.record.ExecuteStarted = true
 		r.persist(ctx, &c.record)
 	}
 }
@@ -168,7 +196,7 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 	c.record.Status = "success"
 	switch {
 	case err != nil:
-		if c.record.Phase == "validate" {
+		if c.record.Phase != "execute" {
 			c.record.OutcomeKnown = true
 		}
 		originalType := c.record.ErrorType
@@ -212,6 +240,16 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 			}
 		}
 	}
+	if err != nil && c.record.Phase == "queue" {
+		if c.record.Status == "cancelled" {
+			c.record.ErrorSummary = "等待期间调用已取消，上游未执行"
+		}
+		if c.record.Status == "timeout" && c.record.ErrorType != "queue_timeout" {
+			c.record.ErrorSummary = "等待期间总超时，上游未执行"
+		}
+	} else if err != nil && c.record.Phase == "connect" && c.record.Status == "timeout" {
+		c.record.ErrorSummary = "连接或 MCP 协商超时，工具未执行"
+	}
 	// Server-side invalid-argument/method errors remain failed records, but aren't server faults in MCP semconv.
 	if c.record.ErrorType != "" && !(c.record.Phase == "validate" && (c.record.ErrorType == "invalid_request" || c.record.ErrorType == "invalid_arguments" || c.record.ErrorCode == -32602 || c.record.ErrorCode == -32601)) {
 		span.SetStatus(codes.Error, c.record.ErrorSummary)
@@ -230,7 +268,7 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 	if c.active {
 		r.telemetry.inflight.Add(context.WithoutCancel(ctx), -1, metric.WithAttributes(c.activeLabels...))
 	}
-	spanAttrs := append(attrs, attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.Int64("duration_ms", c.record.DurationMs), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.String("phase", c.record.Phase), attribute.Bool("outcome_known", c.record.OutcomeKnown))
+	spanAttrs := append(attrs, attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.Int64("duration_ms", c.record.DurationMs), attribute.Int64("queue_duration_ms", c.record.QueueDurationMs), attribute.Bool("queue_started", c.record.QueueStarted), attribute.Bool("connect_started", c.record.ConnectStarted), attribute.Bool("execute_started", c.record.ExecuteStarted), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.String("phase", c.record.Phase), attribute.Bool("outcome_known", c.record.OutcomeKnown))
 	if c.record.VirtualMCPId > 0 {
 		spanAttrs = append(spanAttrs, attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName))
 	}
@@ -292,4 +330,11 @@ func entryType(record model.ToolCallRecord) string {
 func (r *Recorder) stage(ctx context.Context, c *callState, name, status string, elapsed time.Duration) {
 	attrs := append(callAttributes(c), attribute.String("phase", name), attribute.String("status", status))
 	r.telemetry.stageDuration.Record(context.WithoutCancel(ctx), elapsed.Seconds(), metric.WithAttributes(attrs...))
+}
+
+func (r *Recorder) CallID(ctx context.Context) string {
+	if c, _ := ctx.Value(callKey{}).(*callState); c != nil {
+		return c.record.CallId
+	}
+	return ""
 }

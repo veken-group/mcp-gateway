@@ -16,7 +16,14 @@ func analysisScope(db *gorm.DB, q model.AnalysisQuery, column string) *gorm.DB {
 	return db
 }
 func callScope(db *gorm.DB, q model.AnalysisQuery) *gorm.DB {
-	db = analysisScope(db.Model(&model.ToolCallRecord{}), q, "started_at")
+	scope := q
+	if q.VirtualMCPId > 0 {
+		scope.ServerIds = nil
+	}
+	db = analysisScope(db.Model(&model.ToolCallRecord{}), scope, "started_at")
+	if q.VirtualMCPId > 0 {
+		db = db.Where("virtual_mcp_id = ?", q.VirtualMCPId)
+	}
 	if q.ToolName != "" {
 		db = db.Where("gateway_tool_name = ?", q.ToolName)
 	}
@@ -86,8 +93,11 @@ func analysisCoverage(tx *gorm.DB, q model.AnalysisQuery, c *model.AnalysisCover
 	} {
 		var rows []struct{ At time.Time }
 		db := tx.Table(spec.table).Select(spec.column + " AS at").Where(spec.where)
-		if len(q.ServerIds) > 0 {
+		if len(q.ServerIds) > 0 && !(spec.table == "mcp_tool_call_records" && q.VirtualMCPId > 0) {
 			db = db.Where("server_id IN ?", q.ServerIds)
+		}
+		if spec.table == "mcp_tool_call_records" && q.VirtualMCPId > 0 {
+			db = db.Where("virtual_mcp_id = ?", q.VirtualMCPId)
 		}
 		if spec.table == "mcp_tool_call_records" && q.ToolName != "" {
 			db = db.Where("gateway_tool_name = ?", q.ToolName)
@@ -135,6 +145,10 @@ func (r *Gateway) analysisPeriod(tx *gorm.DB, q model.AnalysisQuery, now time.Ti
 		return nil, e
 	}
 	p.Errors, e = analysisErrors(tx, q)
+	if e != nil {
+		return nil, e
+	}
+	p.ErrorTrend, e = analysisErrorTrend(tx, q)
 	if e != nil {
 		return nil, e
 	}

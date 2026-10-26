@@ -56,6 +56,9 @@ func (s *Gateway) VirtualMCPOptions(ctx context.Context) (*model.VirtualMCPOptio
 }
 
 func (s *Gateway) prepareVirtualMCP(ctx context.Context, id uint, in *model.VirtualMCPInput) (*model.VirtualMCP, []model.VirtualMCPSource, []model.VirtualMCPSourceTool, []string, error) {
+	if err := s.validateProtection(in.Protection); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Slug = strings.TrimSpace(in.Slug)
 	in.Description = strings.TrimSpace(in.Description)
@@ -156,6 +159,12 @@ func (s *Gateway) prepareVirtualMCP(ctx context.Context, id uint, in *model.Virt
 		return nil, nil, nil, nil, err
 	}
 	value := &model.VirtualMCP{Name: in.Name, Slug: slug, Description: in.Description, Enabled: enabled}
+	if existing != nil {
+		value.Protection = existing.Protection
+	}
+	if in.Protection != nil {
+		value.Protection = *in.Protection
+	}
 	if existing != nil {
 		value.Id = existing.Id
 		value.Version = existing.Version
@@ -274,6 +283,7 @@ func (s *Gateway) SaveVirtualMCP(ctx context.Context, id uint, in model.VirtualM
 				Updates(map[string]any{
 					"name":        value.Name,
 					"description": value.Description,
+					"protection":  protectionJSON(value.Protection),
 					"enabled":     value.Enabled,
 					"version":     gorm.Expr("version + 1"),
 				})
@@ -511,7 +521,7 @@ func (s *Gateway) VirtualMCPServer(ctx context.Context, slug string) (*mcp.Serve
 			if !ok || !callable.Enabled || !sourceServer.Enabled {
 				return nil, errors.New("工具不在当前虚拟 MCP 中或已停用")
 			}
-			return s.routeToolCall(ctx, request, callable, &sourceServer)
+			return s.routeToolCall(ctx, request, callable, &sourceServer, current)
 		})
 	}
 	server.AddReceivingMiddleware(s.Calls.Middleware)

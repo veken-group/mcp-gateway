@@ -61,7 +61,7 @@ func TestCallAnalysisBoundariesAndDenominators(t *testing.T) {
 	if stats.Total != 5 || stats.Success != 1 || stats.Failed != 1 || stats.LatencySamples != 3 || stats.SuccessRate == nil || *stats.SuccessRate != 50 {
 		t.Fatalf("wrong denominators: %+v", stats)
 	}
-	if stats.P50Ms == nil || *stats.P50Ms != 200 || stats.P95Ms == nil || *stats.P95Ms != 300 {
+	if stats.P50Ms == nil || *stats.P50Ms != 200 || stats.P90Ms == nil || *stats.P90Ms != 300 || stats.P95Ms == nil || *stats.P95Ms != 300 {
 		t.Fatalf("wrong percentiles: %+v", stats)
 	}
 	buckets, err := aggregateCalls(db, q, "bucket")

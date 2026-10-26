@@ -30,6 +30,7 @@ func GatewayName(namespace, name string) string {
 }
 
 type Server struct {
+	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.Base
 	Name                *string    `json:"name"`
 	Namespace           *string    `json:"namespace" gorm:"uniqueIndex;not null"`
@@ -82,6 +83,7 @@ func (m Tool) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
 
 // Headers is optional on update: omitted keeps credentials, {} clears them.
 type ServerInput struct {
+	Protection         *CallProtection    `json:"protection"`
 	Id                 uint               `json:"id"`
 	Version            *int64             `json:"version"`
 	Name               string             `json:"name"`

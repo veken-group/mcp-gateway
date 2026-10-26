@@ -47,7 +47,7 @@ func open(path string) (_ *gorm.DB, err error) {
 	if err = db.Exec("PRAGMA journal_mode = WAL").Error; err != nil {
 		return nil, err
 	}
-	if err = db.AutoMigrate(&model.Server{}, &model.Tool{}, &model.ToolSyncRecord{}, &model.ServerHealthState{}, &model.ServerHealthEvent{}, &model.ToolCallRecord{}, &model.VirtualMCP{}, &model.VirtualMCPSource{}, &model.VirtualMCPSourceTool{}); err != nil {
+	if err = db.AutoMigrate(&model.Server{}, &model.Tool{}, &model.ToolSyncRecord{}, &model.ServerHealthState{}, &model.ServerHealthEvent{}, &model.ToolCallRecord{}, &model.CircuitEvent{}, &model.VirtualMCP{}, &model.VirtualMCPSource{}, &model.VirtualMCPSourceTool{}); err != nil {
 		return nil, err
 	}
 	return db, nil

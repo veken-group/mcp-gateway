@@ -107,7 +107,7 @@ func (r *Gateway) ListVirtualMCPs(ctx context.Context, enabledOnly bool) ([]mode
 func (r *Gateway) VirtualMCPPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.VirtualMCPRow], error) {
 	page, err := catalogPage[model.VirtualMCPRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
 		return tx.Table("mcp_virtual_mcps v").
-			Select("v.id,v.created_at,v.updated_at,v.deleted_at,v.version,v.created_by,v.updated_by,v.name,v.slug,v.description,v.enabled").
+			Select("v.id,v.created_at,v.updated_at,v.deleted_at,v.version,v.created_by,v.updated_by,v.name,v.slug,v.description,v.enabled,v.protection").
 			Where("v.deleted_at IS NULL")
 	}, "sourceCount", "configuredToolCount", "effectiveToolCount", "invalidCount")
 	if err != nil {

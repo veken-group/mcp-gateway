@@ -20,7 +20,7 @@
 - 采样默认 ParentBased + AlwaysOn；优先使用 TOML 的 `sampler` / `sampler-arg`，未设置时兼容标准 `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`，并尊重 `OTEL_SDK_DISABLED`。零采样仍有本地记录。
 - 后台提供 `/tool-call-records` 全局入口及 Server 行内的调用记录页签。全局列表点击工具名或展开箭头懒加载行内详情，使用基本信息、参数、结果页签；Server 内嵌列表只展示摘要，不再提供二级展开。
 - `POST /api/v1/tool-call-records/countlist`、`/list`、`/count` 查询摘要；`GET /api/v1/tool-call-records/{id}` 读取详情。内容列不参与列表查询或导出。
-- 记录默认保留 30 天，每分钟分批清理最多 500 条；启动时将残留执行中记录标为 interrupted，删除来源 Server 后历史仍可查询。
+- 记录永久保存在数据库，不自动清理；启动时将残留执行中记录标为 interrupted，删除来源 Server 后历史仍可查询。
 - 仅为已识别工具调用统计业务次数，健康检查、目录同步与 tools/list 不混入。
 
 OTel 指标：`veken.mcp.tool.calls` 为完成调用次数；`mcp.server.operation.duration` 为秒制耗时直方图；`veken.mcp.observation.failures` 为观测写入/导出失败次数。SDK 批量队列上限 2048，满时不阻塞业务；SDK 批量队列丢弃诊断映射至 `veken.mcp.observation.dropped`（按信号区分），单独于失败次数；进程崩溃或 Collector 丢弃无法由此精确统计。
@@ -124,8 +124,8 @@ OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时�
 | 入口     | 统一入口 / 虚拟 MCP、`virtual_mcp_id`、slug 与名称快照                       |
 | 来源     | 客户端名称和版本、User-Agent；字段长度受限                                   |
 | 目标     | Server ID、名称与命名空间快照、上游工具名、网关工具名                        |
-| 时间     | UTC 开始及结束时间、总耗时；后续可增加连接与执行阶段耗时                     |
-| 状态     | 执行中、成功、工具错误、网关错误、超时、取消、中断                           |
+| 时间     | UTC 开始及结束时间、总耗时、排队/连接/执行阶段耗时与阶段开始标记                     |
+| 状态     | 执行中、成功、工具错误、网关错误、保护拒绝、超时、取消、中断                           |
 | 错误     | 失败阶段、错误类别、协议错误码、错误摘要、是否取得明确上游结果               |
 | 可选内容 | 参数、结果、截断标记、保存策略、内容大小                                     |
 
@@ -148,7 +148,7 @@ OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时�
 
 已核对 SDK `handleReceive`：方法检查和基础参数反序列化发生在接收中间件之前。额外的 HTTP 包装会为声明 tools/call 且被 SDK 提前拒绝的请求补记拒绝结果，只保存有界请求头名称，不为读取 JSON-RPC ID 重读请求体；此时追踪父级只能取 HTTP 载体。没有可识别工具方法的损坏输入不计入工具调用统计。JSON-RPC ID 若 SDK 当前钩子无法提供，保持可选，不能重新解析请求体只为补齐它。
 
-总耗时从工具调用处理开始计时，包含网关校验、上游连接和执行等待，使用进程内单调时钟计算；开始与结束时刻使用 UTC 保存。当前按次创建上游会话，只统计 `CallTool` 会低估总等待时间。
+总耗时从工具调用处理开始计时，包含网关校验、准入排队、上游连接和执行等待，使用进程内单调时钟计算；开始与结束时刻使用 UTC 保存。当前按次创建上游会话，只统计 `CallTool` 会低估总等待时间。
 
 初版生命周期：短事务尝试写入执行中记录 → 在事务外执行上游调用 → 使用独立、短时收尾上下文写最终结果。启动时将本进程支持范围内遗留的执行中记录标为中断，沿用当前单进程 SQLite 部署约束。
 
@@ -178,7 +178,7 @@ OTel 日志与 stdout 默认使用相同元数据摘要。若 Collector 同时�
 ```toml
 [tool-call-records]
 enabled = true
-retention-days = 30
+retention-days = 0 # 兼容字段，不再清理历史
 capture-arguments = false
 capture-results = false
 max-content-bytes = 16384
@@ -258,3 +258,5 @@ telemetry.enabled 为总开关；信号开关只在启用后生效。默认保�
 - [健康检测与恢复](mcp-health-recovery.md)
 
 OTel 接入参数统一在 TOML 配置：共用 `endpoint` 是基础地址，HTTP 自动追加信号路径；`[telemetry.traces]`、`[telemetry.metrics]`、`[telemetry.logs]` 支持独立 `endpoint`（HTTP 完整路径）、`protocol` 与 `headers`。信号请求头覆盖同名共用请求头，显式配置优先于标准环境变量。资源属性以 TOML 中的值覆盖同名环境属性，`service-name` 决定服务名。地址协议错误在启动时拒绝，错误消息不回显凭证。修改配置后重启生效。
+
+分阶段超时、限流拒绝和排队未执行的结果语义以 [调用保护](call-protection.md) 为准。

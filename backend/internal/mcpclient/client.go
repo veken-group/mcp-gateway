@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 )
 
 type headersTransport struct {
+	lifetime   context.Context
 	base       http.RoundTripper
 	headers    http.Header
 	lastStatus atomic.Int32
@@ -40,24 +43,44 @@ func UpstreamContext(ctx context.Context) context.Context {
 }
 
 func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	cloned := req.Clone(req.Context())
+	requestCtx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(t.lifetime, cancel)
+	if t.lifetime.Err() != nil {
+		cancel()
+	}
+	cleanup := func() { stop(); cancel() }
+	cloned := req.Clone(requestCtx)
 	cloned.Header = req.Header.Clone()
 	for k, vs := range t.headers {
 		cloned.Header[k] = append([]string(nil), vs...)
 	}
 	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(cloned.Header))
 	response, err := t.base.RoundTrip(cloned)
+	if err != nil {
+		cleanup()
+	} else {
+		response.Body = &lifetimeBody{ReadCloser: response.Body, cleanup: cleanup}
+	}
 	if response != nil {
 		t.lastStatus.Store(int32(response.StatusCode))
 		t.retryAfter.Store(int64(parseRetryAfter(response.Header.Get("Retry-After"))))
 	}
 	return response, err
 }
-func Connect(ctx context.Context, server *model.Server, forwarded http.Header) (*mcp.ClientSession, error) {
-	session, _, err := connect(ctx, server, forwarded)
+
+type lifetimeBody struct {
+	io.ReadCloser
+	once    sync.Once
+	cleanup func()
+}
+
+func (b *lifetimeBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.cleanup); return err }
+
+func Connect(ctx, lifetime context.Context, server *model.Server, forwarded http.Header) (*mcp.ClientSession, error) {
+	session, _, err := connect(ctx, server, forwarded, lifetime)
 	return session, err
 }
-func connect(ctx context.Context, server *model.Server, forwarded http.Header) (out *mcp.ClientSession, transportOut *headersTransport, returnErr error) {
+func connect(ctx context.Context, server *model.Server, forwarded http.Header, lifetime context.Context) (out *mcp.ClientSession, transportOut *headersTransport, returnErr error) {
 	ctx, span := startProtocol(ctx, "initialize")
 	defer func() { endProtocol(span, returnErr) }()
 	ctx = UpstreamContext(ctx)
@@ -75,8 +98,8 @@ func connect(ctx context.Context, server *model.Server, forwarded http.Header) (
 			headers[k] = vs
 		}
 	}
-	transport := &headersTransport{base: http.DefaultTransport, headers: headers}
-	hc := &http.Client{Timeout: 30 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := &headersTransport{base: http.DefaultTransport, headers: headers, lifetime: lifetime}
+	hc := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	client := mcp.NewClient(&mcp.Implementation{Name: "veken-mcp-gateway", Version: "0.1.0"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: *server.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: 8 << 20}, &mcp.ClientSessionOptions{ProtocolVersion: model.ProtocolVersion})
 	if err != nil {
@@ -90,7 +113,7 @@ func connect(ctx context.Context, server *model.Server, forwarded http.Header) (
 }
 func DiscoverTools(ctx context.Context, server *model.Server) ([]*mcp.Tool, string, error) {
 	ctx = UpstreamContext(ctx)
-	session, transport, err := connect(ctx, server, nil)
+	session, transport, err := connect(ctx, server, nil, ctx)
 	if err != nil {
 		return nil, "", err
 	}

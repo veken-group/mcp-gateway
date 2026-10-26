@@ -168,7 +168,7 @@ func catalogPage[T schema.Tabler](ctx context.Context, db *gorm.DB, q query.Quer
 func (r *Gateway) ServerPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ServerRow], error) {
 	return catalogPage[model.ServerRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
 		fields, args := r.healthSummarySQL(time.Now().UTC())
-		return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Select(`s.health_check_enabled,s.health_check_method,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
+		return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Select(`s.protection,s.health_check_enabled,s.health_check_method,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
    (SELECT COUNT(*) FROM mcp_tools t WHERE t.server_id=s.id AND t.deleted_at IS NULL) AS tool_count,
    CASE WHEN s.headers IS NOT NULL AND s.headers NOT IN ('','{}','null') THEN 1 ELSE 0 END AS has_headers`, args...).Where("s.deleted_at IS NULL")
 	})

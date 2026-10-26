@@ -96,6 +96,9 @@ func id(w http.ResponseWriter, r *http.Request) (uint, bool) {
 	}
 	return uint(v), true
 }
+func (h *Gateway) CallProtectionDefaults(w http.ResponseWriter, r *http.Request) {
+	Write(w, 200, map[string]any{"data": h.Service.CallProtectionDefaults()})
+}
 func (h *Gateway) ListServers(w http.ResponseWriter, r *http.Request) {
 	v, err := h.Service.Repo.ListServers(r.Context())
 	if err != nil {

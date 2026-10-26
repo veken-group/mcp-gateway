@@ -31,6 +31,17 @@ func (router *ApiV1Router) RegisterRoutes() *chi.Mux {
 		handler.Write(w, 200, map[string]any{"data": map[string]any{"status": "ok", "protocolVersion": model.ProtocolVersion}})
 	})
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Get("/mcp/connection", func(w http.ResponseWriter, r *http.Request) {
+			handler.Write(w, http.StatusOK, map[string]any{"data": map[string]any{"baseURL": router.webCfg.MCPBaseURL}})
+		})
+		r.Get("/call-protection/defaults", h.CallProtectionDefaults)
+		for _, prefix := range []string{"/servers/{id}/monitor", "/virtual-mcps/{id}/monitor"} {
+			r.Get(prefix, h.Monitor)
+			r.Post(prefix+"/analysis", h.Monitor)
+			r.Post(prefix+"/summary", h.Monitor)
+			r.Post(prefix+"/tools", h.Monitor)
+			r.Post(prefix+"/events", h.Monitor)
+		}
 		r.Post("/analysis", h.Analysis)
 		r.Get("/analysis/options", h.AnalysisOptions)
 		r.Put("/servers", h.Save)

@@ -50,7 +50,7 @@ func defaultHealthCheckCfg() HealthCheckCfg {
 		JitterRatio:                0,
 		StaleGrace:                 30 * time.Second,
 		ManualCooldown:             5 * time.Second,
-		EventRetentionDays:         30,
+		EventRetentionDays:         0,
 	}
 }
 
@@ -86,7 +86,7 @@ func (config *Cfg) validateJobs() error {
 		h.StaleGrace < 0 || h.StaleGrace > time.Hour ||
 		h.ManualCooldown < 0 || h.ManualCooldown > time.Hour ||
 		h.JitterRatio < 0 || h.JitterRatio > .5 ||
-		h.EventRetentionDays < 1 || h.EventRetentionDays > 365 {
+		h.EventRetentionDays < 0 || h.EventRetentionDays > 365 {
 		return fmt.Errorf("invalid health-check timeout, thresholds, concurrency, retry bounds or retention")
 	}
 	return nil

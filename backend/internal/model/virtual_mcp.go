@@ -13,6 +13,7 @@ const (
 // VirtualMCP is a named, published /mcp/{slug} endpoint. The endpoint is a
 // curated view over tools that remain owned by their source MCP Server.
 type VirtualMCP struct {
+	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.Base
 	Name        string `json:"name" gorm:"not null;uniqueIndex"`
 	Slug        string `json:"slug" gorm:"not null;uniqueIndex"`
@@ -60,6 +61,7 @@ type VirtualMCPSourceInput struct {
 }
 
 type VirtualMCPInput struct {
+	Protection  *CallProtection         `json:"protection"`
 	Id          uint                    `json:"id"`
 	Version     *int64                  `json:"version"`
 	Name        string                  `json:"name"`
@@ -72,6 +74,7 @@ type VirtualMCPInput struct {
 // VirtualMCPRow is the admin catalog row. Count fields are filled after
 // pagination so they stay out of the dynamic-query column allow-list.
 type VirtualMCPRow struct {
+	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.BaseModel
 	Name                string `json:"name"`
 	Slug                string `json:"slug"`

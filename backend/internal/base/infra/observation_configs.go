@@ -51,8 +51,8 @@ func (c *Cfg) validateObservation() error {
 	if c.Telemetry.SlowThreshold <= 0 {
 		return fmt.Errorf("telemetry.slow-threshold must be positive")
 	}
-	if c.ToolCallRecords.RetentionDays < 1 || c.ToolCallRecords.RetentionDays > 365 || c.ToolCallRecords.MaxContentBytes < 256 || c.ToolCallRecords.MaxContentBytes > 1048576 {
-		return fmt.Errorf("tool-call-records retention-days must be 1..365 and max-content-bytes 256..1048576")
+	if c.ToolCallRecords.RetentionDays < 0 || c.ToolCallRecords.RetentionDays > 365 || c.ToolCallRecords.MaxContentBytes < 256 || c.ToolCallRecords.MaxContentBytes > 1048576 {
+		return fmt.Errorf("tool-call-records legacy retention-days must be 0..365 (ignored; histories are permanent) and max-content-bytes 256..1048576")
 	}
 	if c.Telemetry.ServiceName == "" {
 		return fmt.Errorf("telemetry.service-name must not be empty")

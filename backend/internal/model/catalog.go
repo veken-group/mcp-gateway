@@ -8,6 +8,7 @@ import (
 
 // Catalog views expose queryable, credential-free rows to the native admin table.
 type ServerRow struct {
+	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.BaseModel
 	Name                string     `json:"name"`
 	Namespace           string     `json:"namespace"`

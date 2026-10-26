@@ -40,11 +40,13 @@ startup-spread = "30s"
 jitter-ratio = 0.0
 stale-grace = "30s"
 manual-cooldown = "5s"
-event-retention-days = 30
+# Deprecated compatibility key; histories are permanently retained.
+event-retention-days = 0
 
 [tool-call-records]
 enabled = true
-retention-days = 30
+# Deprecated compatibility key; histories are permanently retained.
+retention-days = 0
 capture-arguments = true
 capture-results = true
 # Applies only to arguments. Results are stored without redaction or truncation.
@@ -92,3 +94,18 @@ sampler-arg = 1.0
 # endpoint = "http://192.168.100.63:4318/v1/metrics"
 # [telemetry.logs]
 # endpoint = "http://192.168.100.63:4318/v1/logs"
+
+# 工具调用保护：单进程内按 Server / 虚拟 MCP 分别计数，未单独配置时继承这些值。
+[call-protection]
+max-concurrent = 10
+max-queued = 20
+queue-timeout-ms = 2000
+connect-timeout-ms = 8000
+execute-timeout-ms = 30000
+total-timeout-ms = 30000
+# 0 表示不限频；启用后令牌桶容量等于每秒请求数。
+requests-per-second = 0
+
+# 用于生成客户端 MCP 接入地址；独立于 HTTP 监听地址。
+[mcp]
+deployment-ip = "0.0.0.0"

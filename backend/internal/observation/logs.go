@@ -74,6 +74,8 @@ func (r *Recorder) completedLog(ctx context.Context, c *callState, now time.Time
 		zap.Time("started_at", c.record.StartedAt),
 		zap.Time("finished_at", now),
 		zap.Int64("duration_ms", c.record.DurationMs),
+		zap.Int64("queue_duration_ms", c.record.QueueDurationMs),
+		zap.Bool("queue_started", c.record.QueueStarted), zap.Bool("connect_started", c.record.ConnectStarted), zap.Bool("execute_started", c.record.ExecuteStarted),
 		zap.Int64("connect_duration_ms", c.record.ConnectDurationMs),
 		zap.Int64("execute_duration_ms", c.record.ExecuteDurationMs),
 		zap.String("status", c.record.Status),
@@ -101,7 +103,7 @@ func (r *Recorder) completedLog(ctx context.Context, c *callState, now time.Time
 	}
 	var attrs []attribute.KeyValue
 	attrs = append(attrs, attribute.String("veken.mcp.call.id", c.record.CallId), attribute.String("mcp.method.name", "tools/call"), attribute.String("gen_ai.tool.name", c.record.GatewayToolName), attribute.String("status", c.record.Status), attribute.Int64("duration_ms", c.record.DurationMs), attribute.String("error.type", c.record.ErrorType))
-	attrs = append(attrs, attribute.Int("veken.mcp.server.id", int(c.record.ServerId)), attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.namespace", c.record.Namespace), attribute.String("veken.mcp.entry.type", entryType(c.record)), attribute.Int("veken.mcp.virtual_mcp.id", int(c.record.VirtualMCPId)), attribute.String("veken.mcp.virtual_mcp.slug", c.record.VirtualMCPSlug), attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.String("phase", c.record.Phase), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.Bool("outcome_known", c.record.OutcomeKnown), attribute.String("error_summary", c.record.ErrorSummary))
+	attrs = append(attrs, attribute.Int("veken.mcp.server.id", int(c.record.ServerId)), attribute.String("veken.mcp.server.name", c.record.ServerName), attribute.String("veken.mcp.namespace", c.record.Namespace), attribute.String("veken.mcp.entry.type", entryType(c.record)), attribute.Int("veken.mcp.virtual_mcp.id", int(c.record.VirtualMCPId)), attribute.String("veken.mcp.virtual_mcp.slug", c.record.VirtualMCPSlug), attribute.String("veken.mcp.virtual_mcp.name", c.record.VirtualMCPName), attribute.String("veken.mcp.upstream.tool.name", c.record.UpstreamToolName), attribute.String("phase", c.record.Phase), attribute.Int64("queue_duration_ms", c.record.QueueDurationMs), attribute.Bool("queue_started", c.record.QueueStarted), attribute.Bool("connect_started", c.record.ConnectStarted), attribute.Bool("execute_started", c.record.ExecuteStarted), attribute.Int64("connect_duration_ms", c.record.ConnectDurationMs), attribute.Int64("execute_duration_ms", c.record.ExecuteDurationMs), attribute.Bool("outcome_known", c.record.OutcomeKnown), attribute.String("error_summary", c.record.ErrorSummary))
 	if c.record.ErrorCode != 0 {
 		attrs = append(attrs, attribute.String("rpc.response.status_code", strconv.FormatInt(c.record.ErrorCode, 10)))
 	}

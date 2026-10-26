@@ -16,6 +16,11 @@ type ToolCallRow struct {
 	UpstreamToolName  string     `json:"upstreamToolName"`
 	StartedAt         time.Time  `json:"startedAt" gorm:"index;index:call_server_time,priority:2;index:call_virtual_mcp_time,priority:2"`
 	FinishedAt        *time.Time `json:"finishedAt"`
+	TimingVersion     int        `json:"timingVersion"`
+	QueueDurationMs   int64      `json:"queueDurationMs"`
+	QueueStarted      bool       `json:"queueStarted"`
+	ConnectStarted    bool       `json:"connectStarted"`
+	ExecuteStarted    bool       `json:"executeStarted"`
 	DurationMs        int64      `json:"durationMs"`
 	ConnectDurationMs int64      `json:"connectDurationMs"`
 	ExecuteDurationMs int64      `json:"executeDurationMs"`

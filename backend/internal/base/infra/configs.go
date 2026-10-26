@@ -12,6 +12,7 @@ import (
 	"github.com/ronannnn/infra/cfg"
 	"github.com/ronannnn/infra/log"
 	"github.com/spf13/viper"
+	"github.com/veken/veken-mcp-gateway/internal/model"
 )
 
 const (
@@ -27,20 +28,27 @@ type DbCfg struct {
 	Path string `mapstructure:"path"`
 }
 
+type MCPCfg struct {
+	DeploymentIP string `mapstructure:"deployment-ip"`
+}
+
 type WebCfg struct {
-	StaticDir string `mapstructure:"static-dir"`
+	MCPBaseURL string `mapstructure:"-"`
+	StaticDir  string `mapstructure:"static-dir"`
 }
 
 type Cfg struct {
-	ToolCallRecords ToolCallRecordsCfg `mapstructure:"tool-call-records"`
-	ToolCallLog     ToolCallLogCfg     `mapstructure:"tool-call-log"`
-	Telemetry       TelemetryCfg       `mapstructure:"telemetry"`
-	Sys             cfg.Sys            `mapstructure:"sys"`
-	Log             log.Cfg            `mapstructure:"log"`
-	Db              DbCfg              `mapstructure:"db"`
-	Web             WebCfg             `mapstructure:"web"`
-	ToolSync        ToolSyncCfg        `mapstructure:"tool-sync"`
-	HealthCheck     HealthCheckCfg     `mapstructure:"health-check"`
+	MCP             MCPCfg                     `mapstructure:"mcp"`
+	CallProtection  model.CallProtectionPolicy `mapstructure:"call-protection"`
+	ToolCallRecords ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
+	ToolCallLog     ToolCallLogCfg             `mapstructure:"tool-call-log"`
+	Telemetry       TelemetryCfg               `mapstructure:"telemetry"`
+	Sys             cfg.Sys                    `mapstructure:"sys"`
+	Log             log.Cfg                    `mapstructure:"log"`
+	Db              DbCfg                      `mapstructure:"db"`
+	Web             WebCfg                     `mapstructure:"web"`
+	ToolSync        ToolSyncCfg                `mapstructure:"tool-sync"`
+	HealthCheck     HealthCheckCfg             `mapstructure:"health-check"`
 }
 
 func configFilepath() string {
@@ -64,7 +72,9 @@ func fileExists(name string) bool {
 
 func NewCfg(filename string) (*Cfg, error) {
 	config := &Cfg{
-		ToolCallRecords: ToolCallRecordsCfg{Enabled: true, RetentionDays: 30, MaxContentBytes: 16384},
+		MCP:             MCPCfg{DeploymentIP: "0.0.0.0"},
+		CallProtection:  model.DefaultCallProtection(),
+		ToolCallRecords: ToolCallRecordsCfg{Enabled: true, RetentionDays: 0, MaxContentBytes: 16384},
 		ToolCallLog:     ToolCallLogCfg{StdoutEnabled: true},
 		Telemetry:       TelemetryCfg{ServiceName: ApplicationName, TracesEnabled: true, MetricsEnabled: true, HTTPEnabled: true, DatabaseEnabled: true, RuntimeEnabled: true, OperationsEnabled: true, SlowThreshold: time.Second},
 		Sys:             cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
@@ -106,8 +116,16 @@ func NewCfg(filename string) (*Cfg, error) {
 	if config.Sys.HttpPort < 1 || config.Sys.HttpPort > 65535 {
 		return nil, fmt.Errorf("sys.http-port must be between 1 and 65535")
 	}
+	config.MCP.DeploymentIP = strings.TrimSpace(config.MCP.DeploymentIP)
+	if net.ParseIP(config.MCP.DeploymentIP) == nil {
+		return nil, fmt.Errorf("mcp.deployment-ip must be a valid IP address")
+	}
+	config.Web.MCPBaseURL = "http://" + net.JoinHostPort(config.MCP.DeploymentIP, strconv.Itoa(config.Sys.HttpPort))
 	if strings.TrimSpace(config.Db.Path) == "" {
 		return nil, fmt.Errorf("db.path must not be empty")
+	}
+	if err := config.CallProtection.Validate(); err != nil {
+		return nil, fmt.Errorf("call-protection: %w", err)
 	}
 	if err := config.validateJobs(); err != nil {
 		return nil, err

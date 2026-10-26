@@ -21,8 +21,6 @@ func (h *Health) Run(ctx context.Context) {
 	defer tick.Stop()
 	scan := time.NewTicker(30 * time.Second)
 	defer scan.Stop()
-	clean := time.NewTicker(time.Minute)
-	defer clean.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -31,10 +29,6 @@ func (h *Health) Run(ctx context.Context) {
 			h.refreshPlans(ctx)
 		case <-scan.C:
 			h.refreshPlans(ctx)
-		case <-clean.C:
-			if err := h.repo.CleanHealthEvents(ctx, time.Now().UTC().AddDate(0, 0, -h.cfg.EventRetentionDays)); err != nil && ctx.Err() == nil {
-				h.log.Errorw("health event cleanup failed")
-			}
 		case now := <-tick.C:
 			h.mu.Lock()
 			ids := make([]uint, 0, len(h.plans))

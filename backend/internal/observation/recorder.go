@@ -104,26 +104,7 @@ func (r *Recorder) persist(parent context.Context, record *model.ToolCallRecord)
 		r.report("database")
 	}
 }
-func (r *Recorder) Run(ctx context.Context) {
-	if !r.cfg.ToolCallRecords.Enabled {
-		return
-	}
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-tick.C:
-			cleanCtx, cancel := context.WithTimeout(ctx, time.Second)
-			err := r.db.WithContext(cleanCtx).Exec("DELETE FROM mcp_tool_call_records WHERE id IN (SELECT id FROM mcp_tool_call_records WHERE started_at < ? AND status <> 'running' ORDER BY id LIMIT 500)", now.UTC().AddDate(0, 0, -r.cfg.ToolCallRecords.RetentionDays)).Error
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				r.report("retention")
-			}
-		}
-	}
-}
+
 func (r *Recorder) Close() {
 	r.mu.Lock()
 	if r.closed {
