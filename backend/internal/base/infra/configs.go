@@ -38,6 +38,7 @@ type WebCfg struct {
 }
 
 type Cfg struct {
+	ToolChangeEmail ToolChangeEmailCfg         `mapstructure:"tool-change-email"`
 	MCP             MCPCfg                     `mapstructure:"mcp"`
 	CallProtection  model.CallProtectionPolicy `mapstructure:"call-protection"`
 	ToolCallRecords ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
@@ -72,6 +73,7 @@ func fileExists(name string) bool {
 
 func NewCfg(filename string) (*Cfg, error) {
 	config := &Cfg{
+		ToolChangeEmail: ToolChangeEmailCfg{Port: 587, Security: "starttls", Timeout: 20 * time.Second},
 		MCP:             MCPCfg{DeploymentIP: "0.0.0.0"},
 		CallProtection:  model.DefaultCallProtection(),
 		ToolCallRecords: ToolCallRecordsCfg{Enabled: true, RetentionDays: 0, MaxContentBytes: 16384},
@@ -126,6 +128,9 @@ func NewCfg(filename string) (*Cfg, error) {
 	}
 	if err := config.CallProtection.Validate(); err != nil {
 		return nil, fmt.Errorf("call-protection: %w", err)
+	}
+	if err := config.ToolChangeEmail.Validate(); err != nil {
+		return nil, err
 	}
 	if err := config.validateJobs(); err != nil {
 		return nil, err

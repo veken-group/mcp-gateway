@@ -37,6 +37,7 @@ type ValidationError struct{ Message string }
 func (e ValidationError) Error() string { return e.Message }
 
 type Gateway struct {
+	ChangeEmailEnabled bool
 	Repo               *repo.Gateway
 	Health             *Health
 	Calls              *observation.Recorder
@@ -57,10 +58,18 @@ func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway
 	if err := r.RecoverCircuitEvents(ctx); err != nil {
 		return nil, err
 	}
-	return &Gateway{Repo: r, Health: health, Calls: calls, processStartedAt: time.Now().UTC()}, nil
+	gateway := &Gateway{Repo: r, Health: health, Calls: calls, processStartedAt: time.Now().UTC()}
+	if err := gateway.initializeCatalogBaselines(ctx); err != nil {
+		return nil, err
+	}
+	return gateway, nil
 }
 
 func validateInput(in *model.ServerInput) error {
+	if in.PublishMode != nil && *in.PublishMode != "auto" && *in.PublishMode != "manual" {
+		return ValidationError{"发布模式须为自动或手动"}
+	}
+
 	in.Name = strings.TrimSpace(in.Name)
 	in.URL = strings.TrimSpace(in.URL)
 	in.Namespace = strings.TrimSpace(in.Namespace)
@@ -124,7 +133,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 			return nil, ValidationError{"服务配置已变更，请刷新后重新编辑"}
 		}
 	} else {
-		server = &model.Server{Enabled: true, Status: "pending", Headers: "{}", HealthCheckEnabled: true, HealthCheckMethod: "auto", HealthGeneration: 1}
+		server = &model.Server{PublishMode: "auto", Enabled: true, Status: "pending", Headers: "{}", HealthCheckEnabled: true, HealthCheckMethod: "auto", HealthGeneration: 1}
 	}
 	var existing int64
 	if err := s.Repo.DB.WithContext(ctx).Unscoped().Model(&model.Server{}).Where("namespace = ? AND id <> ?", in.Namespace, id).Count(&existing).Error; err != nil {
@@ -143,6 +152,9 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	}
 	if in.Protection != nil {
 		server.Protection = *in.Protection
+	}
+	if in.PublishMode != nil {
+		server.PublishMode = *in.PublishMode
 	}
 	server.Name = &in.Name
 	server.Namespace = &in.Namespace
@@ -179,15 +191,23 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		// Clear the previous endpoint's directory in the same transaction as the URL change.
 		err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if (oldURL != nil && *oldURL != in.URL) || headersChanged {
+				if err := seedCatalogBaseline(tx, server); err != nil {
+					return err
+				}
 				if err := tx.Unscoped().Where("server_id = ?", id).Delete(&model.Tool{}).Error; err != nil {
 					return err
 				}
+				if err := supersedePending(tx, server); err != nil {
+					return err
+				}
+				server.PendingCatalogId = 0
+				server.PublishedCatalogId = 0
 				server.Status = "pending"
 				server.LastError = ""
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
 			if result != nil {
 				return result
 			}
@@ -285,6 +305,9 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 	defer s.mu.Unlock()
 	defer s.Health.Notify()
 	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.ToolCatalogRevision{}).Where("server_id IN ? AND status='pending'", ids).Update("status", "superseded").Error; err != nil {
+			return err
+		}
 		result := tx.Unscoped().Delete(&model.Server{}, ids)
 		if result.Error != nil {
 			return result.Error

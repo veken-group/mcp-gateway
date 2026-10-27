@@ -61,51 +61,27 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 	}
 	if err == nil {
 		err = s.Repo.DB.WithContext(syncCtx).Transaction(func(tx *gorm.DB) error {
-			old := []model.Tool{}
-			if err := tx.Where("server_id = ?", server.Id).Find(&old).Error; err != nil {
-				return err
-			}
-			byName := make(map[string]model.Tool, len(old))
-			for _, t := range old {
-				byName[t.Name] = t
-			}
-			added, updated := 0, 0
-			keep := make([]string, 0, len(tools))
+			catalog := make([]model.CatalogTool, 0, len(tools))
 			for _, t := range tools {
 				b, e := json.Marshal(t)
 				if e != nil {
 					return e
 				}
-				keep = append(keep, t.Name)
-				if prev, ok := byName[t.Name]; ok {
-					if prev.Definition == string(b) {
-						continue
-					}
-					updated++
-					if e = tx.Model(&model.Tool{}).Where("id = ?", prev.Id).Update("definition", string(b)).Error; e != nil {
-						return e
-					}
-				} else {
-					added++
-					row := model.Tool{ServerId: server.Id, Name: t.Name, GatewayName: GatewayName(*server.Namespace, t.Name), Definition: string(b), Enabled: true}
-					if e = tx.Create(&row).Error; e != nil {
-						return e
-					}
-				}
+				catalog = append(catalog, model.CatalogTool{Name: t.Name, Definition: b})
 			}
-			q := tx.Unscoped().Where("server_id = ?", server.Id)
-			if len(keep) > 0 {
-				q = q.Where("name NOT IN ?", keep)
-			}
-			if e := q.Delete(&model.Tool{}).Error; e != nil {
+			catalog, e := model.NormalizeCatalog(catalog)
+			if e != nil {
 				return e
 			}
+			if err := s.observeCatalog(tx, server, record, catalog); err != nil {
+				return err
+			}
+
 			now := time.Now().UTC()
 			if err := tx.Model(&model.Server{}).Where("id = ?", server.Id).Updates(map[string]any{"status": "healthy", "last_error": "", "last_synced_at": now, "protocol_version": version}).Error; err != nil {
 				return err
 			}
-			record.Added, record.Updated, record.Removed, record.ToolsAfter = added, updated, int(before)+added-len(tools), len(tools)
-			return tx.Model(record).Updates(map[string]any{"status": "success", "finished_at": now, "duration_ms": now.Sub(record.StartedAt).Milliseconds(), "tools_after": len(tools), "added": added, "updated": updated, "removed": int(before) + added - len(tools)}).Error
+			return tx.Model(record).Updates(map[string]any{"status": "success", "finished_at": now, "duration_ms": now.Sub(record.StartedAt).Milliseconds(), "tools_before": record.ToolsBefore, "tools_after": record.ToolsAfter, "added": record.Added, "updated": record.Updated, "removed": record.Removed}).Error
 		})
 	}
 	operationErr = err

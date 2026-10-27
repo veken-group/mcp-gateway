@@ -109,3 +109,19 @@ requests-per-second = 0
 # 用于生成客户端 MCP 接入地址；独立于 HTTP 监听地址。
 [mcp]
 deployment-ip = "0.0.0.0"
+
+# Global SMTP notification for discovered tool-definition changes.
+# The first successful sync establishes a baseline without sending mail.
+[tool-change-email]
+enabled = false
+host = ""
+port = 587
+# starttls (required TLS upgrade), tls (implicit TLS, usually 465), or none (no auth).
+security = "starttls"
+username = ""
+password = ""
+from = ""
+to = []
+# Optional public console base URL, used in email links.
+console-url = ""
+timeout = "20s"

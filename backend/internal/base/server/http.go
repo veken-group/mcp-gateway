@@ -28,12 +28,13 @@ type HttpServer struct {
 	infraHandler.BaseHttpServer
 	apiV1Router *router.ApiV1Router
 	toolSync    *service.ToolSyncScheduler
+	mailer      *service.ToolChangeMailer
 	health      *service.Health
 	calls       *observation.Recorder
 }
 
-func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder) *HttpServer {
-	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls}
+func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder, mailer *service.ToolChangeMailer) *HttpServer {
+	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls, mailer: mailer}
 	hs.HttpServerRunner.HttpServerBaseRunner = hs
 	return hs
 }
@@ -65,9 +66,10 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 	go func() {
 		defer close(workerDone)
 		var workers sync.WaitGroup
-		workers.Add(2)
+		workers.Add(3)
 		go func() { defer workers.Done(); hs.toolSync.Run(workerCtx) }()
 		go func() { defer workers.Done(); hs.health.Run(workerCtx) }()
+		go func() { defer workers.Done(); hs.mailer.Run(workerCtx) }()
 		workers.Wait()
 	}()
 	defer func() { stopWorker(); <-workerDone }()

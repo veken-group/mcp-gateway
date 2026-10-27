@@ -137,6 +137,8 @@ func (h *Gateway) Save(w http.ResponseWriter, r *http.Request) {
 
 func (h *Gateway) Catalog(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case strings.Contains(r.URL.Path, "/tool-changes/"):
+		serveCatalog(h, w, r, h.Service.Repo.ToolChangePage)
 	case strings.Contains(r.URL.Path, "/sync-records/"):
 		serveCatalog(h, w, r, h.Service.Repo.SyncRecordPage)
 	case strings.Contains(r.URL.Path, "/servers/"):

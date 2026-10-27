@@ -8,6 +8,11 @@ import (
 
 // Catalog views expose queryable, credential-free rows to the native admin table.
 type ServerRow struct {
+	PublishMode        string `json:"publishMode"`
+	PublishedCatalogId uint   `json:"publishedCatalogId"`
+	LatestCatalogId    uint   `json:"latestCatalogId"`
+	PendingCatalogId   uint   `json:"pendingCatalogId"`
+
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.BaseModel
 	Name                string     `json:"name"`

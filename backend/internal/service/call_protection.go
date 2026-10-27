@@ -19,6 +19,7 @@ func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorde
 		return nil, err
 	}
 	g.ProtectionDefaults = cfg.CallProtection
+	g.ChangeEmailEnabled = cfg.ToolChangeEmail.Enabled
 	return g, nil
 }
 func (s *Gateway) CallProtectionDefaults() model.CallProtectionPolicy {
