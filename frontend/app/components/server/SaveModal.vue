@@ -21,6 +21,7 @@ const { newValues } = useFormValues(
     enabled: true,
     healthCheckEnabled: true,
     healthCheckMethod: "auto",
+    publishMode: "auto",
   },
 );
 const protection = ref(props.model.protection ?? {});
@@ -58,6 +59,18 @@ const initialValues: typeof newValues.value = JSON.parse(
 );
 const error = ref("");
 const fields = computed<VFormFieldProps[]>(() => [
+  {
+    name: "publishMode",
+    label: "工具发布模式",
+    type: "select",
+    colSpan: "24",
+    zodType: z.enum(["manual", "auto"]),
+    items: [
+      { label: "手动发布（首次同步自动发布）", value: "manual" },
+      { label: "自动发布", value: "auto" },
+    ],
+    help: "手动模式同步后保留最新待发布目录，客户端继续使用已发布定义。改为自动模式后，下次成功同步将发布最新目录。",
+  },
   {
     name: "name",
     label: "服务名称",
@@ -152,6 +165,7 @@ function payload() {
     healthCheckEnabled: value.healthCheckEnabled,
     healthCheckMethod: value.healthCheckMethod,
     protection: protection.value,
+    publishMode: value.publishMode,
   };
   if (value.id) command.version = props.model.version;
   if (clearHeaders.value) command.headers = {};
@@ -260,7 +274,9 @@ async function submit() {
       description:
         server.status === "error"
           ? server.lastError
-          : `已同步 ${server.toolCount} 个工具`,
+          : server.pendingCatalogId
+            ? `发现工具变更，目录 #${server.pendingCatalogId} 待手动发布`
+            : `已同步 ${server.toolCount} 个工具`,
       color: server.status === "error" ? "warning" : "success",
     });
     return true;

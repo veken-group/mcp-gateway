@@ -6,6 +6,7 @@ import {
   UButton,
   UTooltip,
   HealthBadge,
+  ToolChangeDetailModal,
 } from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
@@ -15,8 +16,38 @@ const actions = useServerActions();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ServerSaveModal);
 const api = useServersApi();
+const changesModal = useOverlay().create(ToolChangeDetailModal);
+async function reviewChanges(row: MCPServer) {
+  if (await changesModal.open({ revisionId: row.pendingCatalogId }).result)
+    await invalidate(row);
+}
 const toolRevisions = reactive<Record<number, number>>({});
 const columns: VColumn<MCPServer>[] = [
+  {
+    accessorKey: "publishMode",
+    header: "工具发布",
+    filterOption: {
+      type: "select",
+      multiple: true,
+      items: [
+        { label: "自动发布", value: "auto" },
+        { label: "手动发布", value: "manual" },
+      ],
+    },
+    cell: ({ row }) =>
+      h("div", { class: "flex items-center gap-2" }, [
+        h("span", row.original.publishMode === "auto" ? "自动" : "手动"),
+        row.original.pendingCatalogId
+          ? h(UButton, {
+              label: "待发布",
+              variant: "soft",
+              size: "xs",
+              color: "warning",
+              onClick: () => reviewChanges(row.original),
+            })
+          : null,
+      ]),
+  },
   {
     accessorKey: "name",
     header: "服务名称",
@@ -59,7 +90,7 @@ const columns: VColumn<MCPServer>[] = [
       h(
         UBadge,
         {
-          color: row.original.enabled ? "success" : "neutral",
+          color: row.original.enabled ? "success" : "warning",
           variant: "subtle",
         },
         () => (row.original.enabled ? "启用" : "停用"),

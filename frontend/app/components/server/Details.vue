@@ -46,6 +46,10 @@ onActivated(() => (visible.value = true));
 onDeactivated(() => (visible.value = false));
 const visited = reactive(new Set(["config"]));
 watch(tab, (value) => visited.add(value), { flush: "sync" });
+const awaitingManualSync = computed(
+  () =>
+    props.server.publishMode === "manual" && !!props.server.pendingCatalogId,
+);
 const items = computed(() => [
   { label: "接入", value: "config", slot: "config" },
   { label: "调用", value: "calls", slot: "calls" },
@@ -55,8 +59,10 @@ const items = computed(() => [
     value: "tools",
     slot: "tools",
     badge: {
-      label: props.server.toolCount,
-      color: "neutral" as const,
+      label: awaitingManualSync.value ? "待同步" : props.server.toolCount,
+      color: awaitingManualSync.value
+        ? ("warning" as const)
+        : ("neutral" as const),
       variant: "soft" as const,
       size: "xs" as const,
     },
@@ -133,8 +139,8 @@ const items = computed(() => [
           v-if="visited.has('tools')"
           :server="server"
           :revision="revision"
-          :toolbar-target="`#${toolbarId}`"
           :active="visible && tab === 'tools'"
+          @changed="emit('changed')"
       /></template>
       <template #config
         ><MonitorPanel

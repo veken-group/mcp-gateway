@@ -18,7 +18,7 @@ const methods: Record<string, string> = {
         </h4>
         <UBadge
           :label="server.enabled ? '已启用' : '已停用'"
-          :color="server.enabled ? 'success' : 'neutral'"
+          :color="server.enabled ? 'success' : 'warning'"
           variant="soft"
           size="xs"
         />

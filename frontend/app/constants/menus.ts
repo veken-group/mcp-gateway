@@ -8,6 +8,7 @@ export const globalBizMenus = [
   },
   { label: "MCP Server", icon: "i-lucide-server", to: "/servers" },
   { label: "虚拟 MCP", icon: "i-lucide-boxes", to: "/virtual-mcps" },
+  { label: "工具变更", icon: "i-lucide-git-compare", to: "/tool-changes" },
   {
     label: "运行记录",
     icon: "i-lucide-activity",

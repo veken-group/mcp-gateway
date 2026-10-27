@@ -13,11 +13,13 @@ const props = withDefaults(
   defineProps<{
     server: MCPServer;
     revision: number;
-    toolbarTarget: string;
     active?: boolean;
   }>(),
   { active: true },
 );
+const emit = defineEmits<{ changed: [] }>();
+
+const publicationBusy = ref(false);
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolDefinitionModal);
 const api = useToolsApi();
@@ -147,6 +149,7 @@ useLazyTableRefresh(
     props.server.version,
     props.server.enabled,
     props.server.lastSyncedAt,
+    props.server.publishedCatalogId,
     props.revision,
     searchQuery.value,
   ],
@@ -178,7 +181,49 @@ async function toggle(tool: MCPTool, enabled: boolean) {
 }
 </script>
 <template>
-  <div class="monitor-catalog">
+  <div class="monitor-catalog space-y-3">
+    <UAccordion
+      :unmount-on-hide="false"
+      :items="[
+        { label: '工具发布', value: 'publication', disabled: publicationBusy },
+      ]"
+      class="monitor-section-card"
+      :ui="{
+        trigger: 'px-4 py-3 text-xs',
+        content: 'overflow-hidden',
+        body: 'p-0',
+        label: 'flex items-center gap-2',
+      }"
+    >
+      <template #leading>
+        <span class="stat-icon"><UIcon name="i-lucide-upload" /></span>
+      </template>
+      <template #default>
+        <span class="font-semibold">工具发布</span>
+        <UBadge
+          :label="server.publishMode === 'auto' ? '自动发布' : '手动发布'"
+          color="neutral"
+          variant="soft"
+          size="xs"
+        />
+        <UBadge
+          v-if="server.pendingCatalogId"
+          label="未同步"
+          color="warning"
+          variant="soft"
+          size="xs"
+        />
+      </template>
+      <template #body>
+        <ToolChangePublication
+          :server-id="server.id"
+          :revision-id="server.latestCatalogId"
+          class="border-t border-default"
+          @published="emit('changed')"
+          @busy="publicationBusy = $event"
+        />
+      </template>
+    </UAccordion>
     <section
       :aria-label="`${server.name} 的工具`"
       class="monitor-section-card catalog-card"
@@ -205,15 +250,6 @@ async function toggle(tool: MCPTool, enabled: boolean) {
           <div :id="localToolbarId" class="catalog-table-actions" />
         </div>
       </header>
-      <UAlert
-        v-if="!server.enabled"
-        title="服务已停用"
-        description="工具不会通过统一入口提供。"
-        icon="i-lucide-circle-pause"
-        color="warning"
-        variant="soft"
-        :ui="{ root: 'rounded-none' }"
-      />
       <ProTable
         ref="table"
         :name="tableName"

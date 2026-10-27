@@ -10,7 +10,7 @@ defineProps<{ virtualMcp: VirtualMCP; detail?: VirtualMCPDetail }>();
       </h4>
       <UBadge
         :label="virtualMcp.enabled ? '已启用' : '已停用'"
-        :color="virtualMcp.enabled ? 'success' : 'neutral'"
+        :color="virtualMcp.enabled ? 'success' : 'warning'"
         variant="soft"
         size="xs"
       />

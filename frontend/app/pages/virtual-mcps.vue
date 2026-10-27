@@ -80,7 +80,7 @@ const columns: VColumn<VirtualMCP>[] = [
       h(
         UBadge,
         {
-          color: row.original.enabled ? "success" : "neutral",
+          color: row.original.enabled ? "success" : "warning",
           variant: "subtle",
         },
         () => (row.original.enabled ? "启用" : "停用"),

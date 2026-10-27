@@ -1,5 +1,9 @@
 import type { CallProtection } from "~/types/callProtection";
 export interface MCPServer {
+  publishMode: "auto" | "manual";
+  publishedCatalogId: number;
+  latestCatalogId: number;
+  pendingCatalogId: number;
   protection?: CallProtection;
   createdAt: string;
   updatedAt: string;

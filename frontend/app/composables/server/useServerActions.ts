@@ -29,7 +29,9 @@ export function useServerActions() {
       description:
         result.status === "error"
           ? result.lastError
-          : `已同步 ${result.toolCount} 个工具`,
+          : result.pendingCatalogId
+            ? `发现工具变更，目录 #${result.pendingCatalogId} 待手动发布`
+            : `已同步 ${result.toolCount} 个工具`,
       color: result.status === "error" ? "error" : "success",
     });
   }
