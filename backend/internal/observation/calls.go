@@ -101,6 +101,9 @@ func (r *Recorder) Middleware(next mcp.MethodHandler) mcp.MethodHandler {
 				call.record.ErrorType = "internal"
 			}
 			r.finish(ctx, call, result, err, span)
+			if summary, ok := ctx.Value(callSummaryKey{}).(*model.ToolCallRow); ok {
+				*summary = call.record.ToolCallRow
+			}
 		}()
 		if !validParams {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "缺少工具调用参数"}
@@ -337,4 +340,12 @@ func (r *Recorder) CallID(ctx context.Context) string {
 		return c.record.CallId
 	}
 	return ""
+}
+
+// WithCallSummary collects the completed summary even when database recording is disabled.
+// The caller reads summary only after Middleware has returned.
+type callSummaryKey struct{}
+
+func WithCallSummary(ctx context.Context, summary *model.ToolCallRow) context.Context {
+	return context.WithValue(ctx, callSummaryKey{}, summary)
 }

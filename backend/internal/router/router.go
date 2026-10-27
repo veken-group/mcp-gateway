@@ -35,6 +35,8 @@ func (router *ApiV1Router) RegisterRoutes() *chi.Mux {
 			handler.Write(w, http.StatusOK, map[string]any{"data": map[string]any{"baseURL": router.webCfg.MCPBaseURL}})
 		})
 		r.Get("/call-protection/defaults", h.CallProtectionDefaults)
+		r.Post("/tool-tests/execute", h.ExecuteToolTest)
+		r.Get("/tool-tests/tool", h.TestToolDefinition)
 		r.Get("/tool-changes/{id}", h.ToolChange)
 		r.Post("/tool-changes/countlist", h.Catalog)
 		r.Post("/tool-changes/list", h.Catalog)
