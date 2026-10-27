@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ToolDefinitionModal,
+  ToolTestModal,
   DetailCopyValue,
   UButton,
   USwitch,
@@ -22,6 +23,7 @@ const emit = defineEmits<{ changed: [] }>();
 const publicationBusy = ref(false);
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolDefinitionModal);
+const testModal = useOverlay().create(ToolTestModal);
 const api = useToolsApi();
 const nuxt = useNuxtApp();
 const toast = useToast();
@@ -121,6 +123,18 @@ const columns = [
             row.original.description || "暂无描述",
           ),
       ),
+  },
+  {
+    accessorKey: "test",
+    header: "测试",
+    cell: ({ row }) =>
+      h(UButton, {
+        label: "测试",
+        icon: "i-lucide-play",
+        size: "xs",
+        variant: "soft",
+        onClick: () => testModal.open({ target: row.original }),
+      }),
   },
 ] satisfies VColumn<MCPTool>[];
 // Reconcile the old list's saved column order with this embedded table's fixed schema.

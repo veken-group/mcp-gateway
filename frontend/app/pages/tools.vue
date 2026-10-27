@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ToolDefinitionModal, UBadge } from "#components";
+import { ToolDefinitionModal, ToolTestModal, UBadge } from "#components";
 import type { VColumn, WhereQuery } from "v-nuxt-ui/types";
 import type { MCPTool, MCPServer } from "~/types/gateway";
 
 const route = useRoute();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolDefinitionModal);
+const testModal = useOverlay().create(ToolTestModal);
 const api = useToolsApi();
 const servers = ref<MCPServer[]>([]);
 const baseQuery = computed(() =>
@@ -135,6 +136,11 @@ async function toggle(row: MCPTool) {
     ]"
     :export-excel="{ filename: 'MCP 工具', filenameWithDateTime: true }"
     :extra-row-actions="[
+      {
+        label: '测试',
+        icon: 'i-lucide-play',
+        fn: (row: MCPTool) => testModal.open({ target: row }),
+      },
       {
         label: '查看定义',
         icon: 'i-lucide-code-xml',

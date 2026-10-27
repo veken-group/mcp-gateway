@@ -3,7 +3,7 @@ import { highlightCode } from "~/utils/highlightJson";
 // ProseCodeGroup needs ProsePre as the root to position its native copy button in the tab bar.
 const props = defineProps<{
   code: string;
-  language: "json" | "shell";
+  language: "json" | "shell" | "text";
   disabled?: boolean;
   label?: string;
   filename?: string;

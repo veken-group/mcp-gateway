@@ -24,3 +24,5 @@
 Grafana 三类 OTel 信号的配置、接入检查命令与落库确认见 [Grafana OTel 接入与确认](grafana-otel.md)。
 
 - [展开区运行监控](mcp-runtime-monitor.md)：当前快照、调用分析、异常与恢复历史，按页签懒加载。
+
+- [工具测试台](tool-playground.md)：Schema 表单与 JSON 输入、真实调用和分阶段耗时。

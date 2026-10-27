@@ -2,7 +2,7 @@
 let highlighter: Promise<import("shiki/core").HighlighterCore> | undefined;
 export async function highlightCode(
   code: string,
-  language: "json" | "shell" = "json",
+  language: "json" | "shell" | "text" = "json",
 ) {
   highlighter ??= Promise.all([
     import("shiki/core"),
@@ -32,7 +32,7 @@ export async function highlightCode(
       throw error;
     });
   return (await highlighter).codeToHtml(code, {
-    lang: language === "shell" ? "shellscript" : "json",
+    lang: language === "shell" ? "shellscript" : language,
     themes: { light: "github-light", dark: "github-dark" },
   });
 }

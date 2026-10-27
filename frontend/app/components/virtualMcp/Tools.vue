@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { DetailCopyValue, UBadge, UTooltip } from "#components";
-import type { QueryTemplate, VColumn } from "v-nuxt-ui/types";
+import {
+  DetailCopyValue,
+  UBadge,
+  UTooltip,
+  UButton,
+  ToolTestModal,
+} from "#components";
+import type { QueryTemplate, VColumn, TableSettings } from "v-nuxt-ui/types";
 import type { VirtualMCP, VirtualMCPTool } from "~/types/virtualMcp";
 
 const props = withDefaults(
@@ -13,6 +19,7 @@ const props = withDefaults(
   { active: true },
 );
 const table = useTemplateRef("table");
+const testModal = useOverlay().create(ToolTestModal);
 // Tools are read-only here: they come from the entry's source Servers.
 const api = useVirtualMcpToolsApi(props.virtualMcp.id);
 const toolbarReady = ref(false);
@@ -134,7 +141,46 @@ const columns: VColumn<VirtualMCPTool>[] = [
         row.original.reason || "—",
       ),
   },
+  {
+    accessorKey: "test",
+    header: "测试",
+    cell: ({ row }) =>
+      h(UButton, {
+        label: "测试",
+        icon: "i-lucide-play",
+        size: "xs",
+        variant: "soft",
+        onClick: () =>
+          testModal.open({
+            target: row.original,
+            virtualMcpId: props.virtualMcp.id,
+          }),
+      }),
+  },
 ];
+// Tables created before testing existed have a persisted column whitelist.
+const settings = useLocalStorage<TableSettings<VirtualMCPTool> | null>(
+  `mcp-virtual-mcp-tools-${props.virtualMcp.id}-table-settings`,
+  null,
+  { serializer: { read: JSON.parse, write: JSON.stringify } },
+);
+if (settings.value?.columns) {
+  const stored = settings.value.columns;
+  const testColumn = stored.find((column) => column.accessorKey === "test");
+  if (!testColumn || !testColumn.checked)
+    settings.value = {
+      ...settings.value,
+      columns: [
+        ...stored.filter((column) => column.accessorKey !== "test"),
+        {
+          ...testColumn,
+          accessorKey: "test",
+          checked: true,
+          fixed: "unfixed" as const,
+        },
+      ],
+    };
+}
 useLazyTableRefresh(
   () => props.active,
   () => [
