@@ -15,7 +15,7 @@ type ToolSyncRecord struct {
 	Attempt      int        `json:"attempt"`
 	Status       string     `json:"status" gorm:"index"`
 	StartedAt    time.Time  `json:"startedAt" gorm:"index"`
-	FinishedAt   *time.Time `json:"finishedAt"`
+	FinishedAt   *time.Time `json:"finishedAt" gorm:"index"`
 	DurationMs   int64      `json:"durationMs"`
 	ToolsBefore  int        `json:"toolsBefore"`
 	ToolsAfter   int        `json:"toolsAfter"`

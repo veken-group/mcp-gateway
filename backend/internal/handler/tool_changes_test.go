@@ -17,7 +17,7 @@ import (
 
 func TestToolChangesSyncPreviewPublishHTTP(t *testing.T) {
 	svc, gateway, _, _ := newVirtualFixture(t)
-	svc.ChangeEmailEnabled = true
+	svc.NotificationSMTPEnabled = true
 	var version atomic.Int32
 	version.Store(1)
 	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {

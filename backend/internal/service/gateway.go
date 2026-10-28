@@ -37,16 +37,16 @@ type ValidationError struct{ Message string }
 func (e ValidationError) Error() string { return e.Message }
 
 type Gateway struct {
-	ChangeEmailEnabled bool
-	Repo               *repo.Gateway
-	Health             *Health
-	Calls              *observation.Recorder
-	mu                 sync.Mutex
-	processStartedAt   time.Time
-	ProtectionDefaults model.CallProtectionPolicy
-	limiterOnce        sync.Once
-	limiter            *protection.Limiter
-	breakers           *protection.Breakers
+	NotificationSMTPEnabled bool
+	Repo                    *repo.Gateway
+	Health                  *Health
+	Calls                   *observation.Recorder
+	mu                      sync.Mutex
+	processStartedAt        time.Time
+	ProtectionDefaults      model.CallProtectionPolicy
+	limiterOnce             sync.Once
+	limiter                 *protection.Limiter
+	breakers                *protection.Breakers
 }
 
 func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway, error) {

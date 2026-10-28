@@ -54,7 +54,7 @@ func revisionTest(t *testing.T, g *Gateway, id uint) model.ToolCatalogRevision {
 }
 func TestCatalogPublicationLifecycle(t *testing.T) {
 	g := virtualServiceGateway(t)
-	g.ChangeEmailEnabled = true
+	g.NotificationSMTPEnabled = true
 	source := virtualServiceServer(t, g.Repo.DB, "Demo", "demo", true)
 	if err := g.Repo.DB.Model(&source).Update("publish_mode", "manual").Error; err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestCatalogRevertEmptyAndAutomaticMode(t *testing.T) {
 }
 func TestCatalogUpgradeAndRollback(t *testing.T) {
 	g := virtualServiceGateway(t)
-	g.ChangeEmailEnabled = true
+	g.NotificationSMTPEnabled = true
 	source := virtualServiceServer(t, g.Repo.DB, "Old", "old", true)
 	if err := g.Repo.DB.Model(&source).Update("publish_mode", "manual").Error; err != nil {
 		t.Fatal(err)

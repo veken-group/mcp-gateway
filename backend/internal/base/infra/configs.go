@@ -38,18 +38,19 @@ type WebCfg struct {
 }
 
 type Cfg struct {
-	ToolChangeEmail ToolChangeEmailCfg         `mapstructure:"tool-change-email"`
-	MCP             MCPCfg                     `mapstructure:"mcp"`
-	CallProtection  model.CallProtectionPolicy `mapstructure:"call-protection"`
-	ToolCallRecords ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
-	ToolCallLog     ToolCallLogCfg             `mapstructure:"tool-call-log"`
-	Telemetry       TelemetryCfg               `mapstructure:"telemetry"`
-	Sys             cfg.Sys                    `mapstructure:"sys"`
-	Log             log.Cfg                    `mapstructure:"log"`
-	Db              DbCfg                      `mapstructure:"db"`
-	Web             WebCfg                     `mapstructure:"web"`
-	ToolSync        ToolSyncCfg                `mapstructure:"tool-sync"`
-	HealthCheck     HealthCheckCfg             `mapstructure:"health-check"`
+	NotificationEmail *ToolChangeEmailCfg        `mapstructure:"notification-email"`
+	ToolChangeEmail   ToolChangeEmailCfg         `mapstructure:"tool-change-email"`
+	MCP               MCPCfg                     `mapstructure:"mcp"`
+	CallProtection    model.CallProtectionPolicy `mapstructure:"call-protection"`
+	ToolCallRecords   ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
+	ToolCallLog       ToolCallLogCfg             `mapstructure:"tool-call-log"`
+	Telemetry         TelemetryCfg               `mapstructure:"telemetry"`
+	Sys               cfg.Sys                    `mapstructure:"sys"`
+	Log               log.Cfg                    `mapstructure:"log"`
+	Db                DbCfg                      `mapstructure:"db"`
+	Web               WebCfg                     `mapstructure:"web"`
+	ToolSync          ToolSyncCfg                `mapstructure:"tool-sync"`
+	HealthCheck       HealthCheckCfg             `mapstructure:"health-check"`
 }
 
 func configFilepath() string {
@@ -97,6 +98,15 @@ func NewCfg(filename string) (*Cfg, error) {
 	}
 	if err := v.UnmarshalExact(config); err != nil {
 		return nil, fmt.Errorf("decode config %s: %w", filename, err)
+	}
+	// The unified section takes precedence; the old section remains supported.
+	if v.IsSet("notification-email") {
+		smtp := ToolChangeEmailCfg{Port: 587, Security: "starttls", Timeout: 20 * time.Second}
+		if err := v.Sub("notification-email").UnmarshalExact(&smtp); err != nil {
+			return nil, fmt.Errorf("notification-email: %w", err)
+		}
+		config.ToolChangeEmail = smtp
+		config.NotificationEmail = &smtp
 	}
 	if value := os.Getenv("GATEWAY_ADDR"); value != "" {
 		host, port, err := net.SplitHostPort(value)

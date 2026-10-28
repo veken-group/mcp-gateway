@@ -28,12 +28,12 @@ type HttpServer struct {
 	infraHandler.BaseHttpServer
 	apiV1Router *router.ApiV1Router
 	toolSync    *service.ToolSyncScheduler
-	mailer      *service.ToolChangeMailer
+	mailer      *service.NotificationWorker
 	health      *service.Health
 	calls       *observation.Recorder
 }
 
-func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder, mailer *service.ToolChangeMailer) *HttpServer {
+func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder, mailer *service.NotificationWorker) *HttpServer {
 	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls, mailer: mailer}
 	hs.HttpServerRunner.HttpServerBaseRunner = hs
 	return hs

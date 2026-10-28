@@ -15,88 +15,8 @@ import (
 
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
-	"github.com/veken/veken-mcp-gateway/internal/repo"
-	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
-const maxToolChangeEmailAttempts = 3
-
-// A durable outbox prevents SMTP latency/errors from participating in directory transactions.
-type ToolChangeMailer struct {
-	repo *repo.Gateway
-	cfg  infra.ToolChangeEmailCfg
-	log  *zap.SugaredLogger
-	send func(context.Context, infra.ToolChangeEmailCfg, model.ToolCatalogRevision) error
-}
-
-func NewToolChangeMailer(r *repo.Gateway, cfg *infra.Cfg, log *zap.SugaredLogger) *ToolChangeMailer {
-	return &ToolChangeMailer{repo: r, cfg: cfg.ToolChangeEmail, log: log, send: sendToolChangeEmail}
-}
-func (m *ToolChangeMailer) Run(ctx context.Context) {
-	if !m.cfg.Enabled {
-		return
-	}
-	// A crash after SMTP acceptance can cause redelivery; SMTP has no exactly-once transaction.
-	if err := m.recoverInterrupted(ctx); err != nil {
-		m.log.Errorw("tool change email recovery failed")
-	}
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		m.deliver(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-// An interrupted final attempt must not remain queued forever without a retry.
-func (m *ToolChangeMailer) recoverInterrupted(ctx context.Context) error {
-	return m.repo.DB.WithContext(ctx).Model(&model.ToolCatalogRevision{}).
-		Where("notification_status='sending' OR (notification_status='queued' AND notification_attempts>=?)", maxToolChangeEmailAttempts).Updates(map[string]any{
-		"notification_status": gorm.Expr("CASE WHEN notification_attempts >= ? THEN 'failed' ELSE 'queued' END", maxToolChangeEmailAttempts),
-		"notification_error":  "邮件发送中断，请检查 SMTP 服务与配置",
-	}).Error
-}
-func (m *ToolChangeMailer) deliver(ctx context.Context) {
-	var items []model.ToolCatalogRevision
-	if err := m.repo.DB.WithContext(ctx).Where("notification_status='queued' AND notification_attempts<? AND notification_next_at<=?", maxToolChangeEmailAttempts, time.Now().UTC()).Order("id").Limit(10).Find(&items).Error; err != nil {
-		if ctx.Err() == nil {
-			m.log.Errorw("tool change email queue read failed")
-		}
-		return
-	}
-	for _, item := range items {
-		if ctx.Err() != nil {
-			return
-		}
-		claim := m.repo.DB.WithContext(ctx).Model(&model.ToolCatalogRevision{}).Where("id=? AND notification_status='queued'", item.Id).Updates(map[string]any{"notification_status": "sending", "notification_attempts": item.NotificationAttempts + 1})
-		if claim.Error != nil || claim.RowsAffected != 1 {
-			continue
-		}
-		sendCtx, cancel := context.WithTimeout(ctx, m.cfg.Timeout)
-		err := m.send(sendCtx, m.cfg, item)
-		cancel()
-		status, message := "sent", ""
-		if err != nil {
-			status = "queued"
-			message = "邮件发送失败，请检查 SMTP 服务与配置"
-			if item.NotificationAttempts+1 >= maxToolChangeEmailAttempts {
-				status = "failed"
-			}
-			m.log.Warnw("tool change email delivery failed", "revisionId", item.Id, "attempt", item.NotificationAttempts+1)
-		}
-		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		result := m.repo.DB.WithContext(finishCtx).Model(&model.ToolCatalogRevision{}).Where("id=? AND notification_status='sending'", item.Id).Updates(map[string]any{"notification_status": status, "notification_error": message, "notification_next_at": time.Now().UTC().Add(time.Minute)})
-		finishCancel()
-		if result.Error != nil {
-			m.log.Errorw("tool change email status save failed", "revisionId", item.Id)
-		}
-	}
-}
 func mailValue(value []byte) string {
 	text := []rune(string(value))
 	if len(text) > 4096 {
@@ -143,7 +63,11 @@ func toolChangeEmailBody(cfg infra.ToolChangeEmailCfg, item model.ToolCatalogRev
 	b.WriteString("\r\n工具目录发布仅控制网关定义，上游实际能力可能已经变化。\r\n")
 	return b.String()
 }
-func sendToolChangeEmail(ctx context.Context, cfg infra.ToolChangeEmailCfg, item model.ToolCatalogRevision) error {
+func sendNotificationEmail(ctx context.Context, cfg infra.ToolChangeEmailCfg, item model.Notification) error {
+	cfg.To = item.Recipients
+	return sendSMTPEmail(ctx, cfg, item.Subject, item.Body, fmt.Sprintf("notification-%s-%d", item.CreatedAt.Format("20060102150405"), item.Id))
+}
+func sendSMTPEmail(ctx context.Context, cfg infra.ToolChangeEmailCfg, title, body, messageID string) error {
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -201,18 +125,17 @@ func sendToolChangeEmail(ctx context.Context, cfg infra.ToolChangeEmailCfg, item
 	if err != nil {
 		return err
 	}
-	state := notificationPublicationLabel(item.NotificationPublished)
-	subject := mime.QEncoding.Encode("utf-8", fmt.Sprintf("[MCP 工具变更][%s] %s +%d ~%d -%d", state, strings.Map(func(r rune) rune {
+	subject := mime.QEncoding.Encode("utf-8", strings.Map(func(r rune) rune {
 		if r == '\r' || r == '\n' {
 			return ' '
 		}
 		return r
-	}, item.ServerName), item.Added, item.Updated, item.Removed))
-	headers := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <tool-change-%s-%d@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", from.String(), strings.Join(recipients, ", "), subject, time.Now().Format(time.RFC1123Z), item.DetectedAt.Format("20060102150405"), item.Id, from.Address[strings.LastIndex(from.Address, "@")+1:])
+	}, title))
+	headers := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", from.String(), strings.Join(recipients, ", "), subject, time.Now().Format(time.RFC1123Z), messageID, from.Address[strings.LastIndex(from.Address, "@")+1:])
 	if _, err := data.Write([]byte(headers)); err != nil {
 		return err
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte(toolChangeEmailBody(cfg, item)))
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
 	for len(encoded) > 0 {
 		n := min(76, len(encoded))
 		if _, err := data.Write([]byte(encoded[:n] + "\r\n")); err != nil {

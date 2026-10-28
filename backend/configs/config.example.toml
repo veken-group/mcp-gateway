@@ -40,13 +40,9 @@ startup-spread = "30s"
 jitter-ratio = 0.0
 stale-grace = "30s"
 manual-cooldown = "5s"
-# Deprecated compatibility key; histories are permanently retained.
-event-retention-days = 0
 
 [tool-call-records]
 enabled = true
-# Deprecated compatibility key; histories are permanently retained.
-retention-days = 0
 capture-arguments = true
 capture-results = true
 # Applies only to arguments. Results are stored without redaction or truncation.
@@ -110,17 +106,19 @@ requests-per-second = 0
 [mcp]
 deployment-ip = "0.0.0.0"
 
-# Global SMTP notification for discovered tool-definition changes.
-# The first successful sync establishes a baseline without sending mail.
-[tool-change-email]
+# 所有告警、恢复和工具新版本共用此 SMTP 通道。
+# 收件人、开关与阈值在后台「告警与通知」配置，保存后即时生效。
+# 兼容旧 [tool-change-email]；同时配置时优先使用 [notification-email]。
+[notification-email]
 enabled = false
 host = ""
-port = 587
+port = 465
 # starttls (required TLS upgrade), tls (implicit TLS, usually 465), or none (no auth).
-security = "starttls"
+security = "tls"
 username = ""
 password = ""
 from = ""
+# 全局收件人的初始值；之后仅补入前端从未编辑过的空默认值。
 to = []
 # Optional public console base URL, used in email links.
 console-url = ""

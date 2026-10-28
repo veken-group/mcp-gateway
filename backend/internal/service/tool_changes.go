@@ -151,7 +151,7 @@ func (s *Gateway) observeCatalog(tx *gorm.DB, server *model.Server, record *mode
 			revision.NotificationStatus = "skipped"
 		} else if len(observed) == 0 {
 			revision.NotificationStatus = "unchanged"
-		} else if s.ChangeEmailEnabled {
+		} else if s.NotificationSMTPEnabled {
 			revision.NotificationStatus = "queued"
 		}
 		if err := tx.Create(&revision).Error; err != nil {

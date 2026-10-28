@@ -23,7 +23,7 @@ console-url='https://mcp.example.com'
 enabled=true
 host='smtp.example.com'
 from='mcp@example.com'
-`, false},
+`, true},
 		{"plaintext auth", `[tool-change-email]
 enabled=true
 host='smtp.example.com'
@@ -44,5 +44,29 @@ password='secret'
 				t.Fatalf("validation err=%v", err)
 			}
 		})
+	}
+}
+
+func TestUnifiedSMTPConfigPrecedence(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "smtp.toml")
+	body := `[tool-change-email]
+enabled=true
+host='old.example.com'
+from='old@example.com'
+to=['old-ops@example.com']
+[notification-email]
+enabled=true
+host='new.example.com'
+from='new@example.com'
+`
+	if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewCfg(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ToolChangeEmail.Host != "new.example.com" || len(cfg.ToolChangeEmail.To) != 0 || cfg.ToolChangeEmail.Port != 587 || cfg.ToolChangeEmail.Timeout == 0 {
+		t.Fatalf("wrong SMTP precedence/defaults: %+v", cfg.ToolChangeEmail)
 	}
 }

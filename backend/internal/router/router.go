@@ -34,6 +34,14 @@ func (router *ApiV1Router) RegisterRoutes() *chi.Mux {
 		r.Get("/mcp/connection", func(w http.ResponseWriter, r *http.Request) {
 			handler.Write(w, http.StatusOK, map[string]any{"data": map[string]any{"baseURL": router.webCfg.MCPBaseURL}})
 		})
+		r.Get("/notifications/settings", h.NotificationSettings)
+		r.Put("/notifications/settings", h.NotificationSettings)
+		r.Post("/notifications/records", h.NotificationRecords)
+		r.Post("/notifications/alerts", h.NotificationRecords)
+		for _, mode := range []string{"countlist", "list", "count"} {
+			r.Post("/notifications/records/"+mode, h.NotificationCatalog)
+			r.Post("/notifications/alerts/"+mode, h.AlertCatalog)
+		}
 		r.Get("/call-protection/defaults", h.CallProtectionDefaults)
 		r.Post("/tool-tests/execute", h.ExecuteToolTest)
 		r.Get("/tool-tests/tool", h.TestToolDefinition)
