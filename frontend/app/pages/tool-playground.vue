@@ -156,7 +156,7 @@ const {
           :sibling-count="0"
           :show-edges="false"
           size="xs"
-          class="flex h-(--ui-footer-height) shrink-0 items-center justify-center border-t border-default px-3"
+          class="flex h-(--ui-footer-height) shrink-0 items-center justify-center shadow-[0_-1px_0_var(--ui-border)] px-3"
         />
       </aside>
       <section class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">

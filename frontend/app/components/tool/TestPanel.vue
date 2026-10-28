@@ -142,7 +142,7 @@ const viewItems = computed(() => [
         </section>
       </div>
       <footer
-        class="sticky bottom-0 z-10 flex h-(--ui-footer-height) shrink-0 items-center justify-end gap-2 border-t border-default bg-default px-5"
+        class="sticky bottom-0 z-10 flex h-(--ui-footer-height) shrink-0 items-center justify-end gap-2 bg-default px-5 shadow-[0_-1px_0_var(--ui-border)]"
       >
         <UButton
           v-if="busy"
