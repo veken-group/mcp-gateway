@@ -31,10 +31,10 @@ Server 编辑弹窗配置发布模式。展开区「工具」分为工具发布�
 
 ## 全局邮件配置
 
-在后端 TOML 中设置 `[tool-change-email]`，示例见 `backend/configs/config.example.toml`。默认关闭，修改配置后重启后端。
+工具变更邮件已并入[统一告警与通知](notifications.md)。在后端 TOML 中设置 `[notification-email]`（兼容旧 `[tool-change-email]`），SMTP 默认关闭，修改后重启后端；收件人和通知开关在后台即时配置。`to` 用作初始默认收件人，也可补入前端从未编辑过的空默认值；不覆盖前端已修改或明确清空的收件人。
 
 ```toml
-[tool-change-email]
+[notification-email]
 enabled = true
 host = "smtp.example.com"
 port = 587
@@ -53,7 +53,7 @@ timeout = "20s"
 
 数据库事务内保存通知任务，事务提交后由独立后台任务发送，不阻塞同步与发布。每 5 秒检查，失败间隔 1 分钟重试，最多 3 次；邮件状态显示未启用、等待/重试、发送中、成功或失败。启用邮件不会补发之前已标记未启用的历史事件。
 
-正常重复同步不重复发信。SMTP 不提供与数据库的原子确认：如果服务在邮件已被 SMTP 接受、但成功状态尚未写入时崩溃，重启恢复可能重发；邮件包含稳定 Message-ID 和变更记录 ID 便于识别。邮箱最终送达仍取决于 SMTP 服务及收件方。
+正常重复同步不重复发信。SMTP 不提供与数据库的原子确认：如果服务在邮件已被 SMTP 接受、但成功状态尚未写入时崩溃，重启恢复可能重发；邮件包含稳定 Message-ID，正文保留变更记录 ID 便于识别。邮箱最终送达仍取决于 SMTP 服务及收件方。
 
 ## API
 
