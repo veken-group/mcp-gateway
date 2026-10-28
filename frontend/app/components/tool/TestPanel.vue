@@ -108,21 +108,7 @@ const viewItems = computed(() => [
       class="m-4"
     />
     <template v-if="tool && !loading">
-      <div class="flex h-9 shrink-0 items-stretch border-b border-default px-5">
-        <UTabs
-          v-model="view"
-          :items="viewItems"
-          :content="false"
-          variant="link"
-          size="sm"
-          :ui="{
-            root: 'gap-0 self-stretch',
-            list: 'h-full m-0 border-0 p-0',
-            trigger: 'h-full px-3 py-0',
-            indicator: '-bottom-px',
-          }"
-        />
-      </div>
+      <DashboardSectionNav v-model="view" :items="viewItems" />
       <div class="min-h-0 flex-1 px-5 py-4">
         <ToolTestParameters
           ref="parameters"

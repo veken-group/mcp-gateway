@@ -4,7 +4,7 @@ import type { QueryTemplate, WhereQueryItemGroup } from "v-nuxt-ui/types";
 export function scopedCatalogQuery<T>(
   query: QueryTemplate<T>,
   field: string,
-  value: number,
+  value: number | string,
 ): QueryTemplate<T> {
   function clean(group: WhereQueryItemGroup<T>): WhereQueryItemGroup<T> {
     return {

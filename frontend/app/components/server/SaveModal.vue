@@ -25,14 +25,21 @@ const { newValues } = useFormValues(
   },
 );
 const protection = ref(props.model.protection ?? {});
+const notifications = useTemplateRef("notifications");
+const savedServer = shallowRef<MCPServer>();
 const template = useTemplateRef("template");
+const connectionForm = useTemplateRef("connectionForm");
+const healthForm = useTemplateRef("healthForm");
 const headersText = ref("");
 const clearHeaders = ref(false);
 const testing = ref(false);
 const tab = ref("basic");
 const tabs = [
-  { label: "基本配置", value: "basic", slot: "basic" },
-  { label: "调用保护", value: "protection", slot: "protection" },
+  { label: "基本", value: "basic", icon: "i-lucide-info" },
+  { label: "连接", value: "connection", icon: "i-lucide-plug" },
+  { label: "健康/发布", value: "health", icon: "i-lucide-heart-pulse" },
+  { label: "保护", value: "protection", icon: "i-lucide-shield" },
+  { label: "通知", value: "notifications", icon: "i-lucide-bell" },
 ];
 const testSucceeded = ref(false);
 const testDetails = ref("");
@@ -53,7 +60,9 @@ const submitting = ref(false);
 const confirmModal = useOverlay().create(
   ProFormSaveModalTemplateConfirmUpdateModal,
 );
-const action = computed(() => (props.model.id ? "更新" : "创建"));
+const action = computed(() =>
+  savedServer.value?.id || props.model.id ? "更新" : "创建",
+);
 const initialValues: typeof newValues.value = JSON.parse(
   JSON.stringify(newValues.value),
 );
@@ -101,7 +110,7 @@ const fields = computed<VFormFieldProps[]>(() => [
     colSpan: "24",
     placeholder: "https://ui.nuxt.com/mcp",
     zodType: z
-      .url()
+      .url({ error: "请填写有效的 MCP 地址" })
       .refine((v) => /^https?:\/\//.test(v), "仅支持 HTTP(S) 地址"),
   },
   {
@@ -153,6 +162,52 @@ const fields = computed<VFormFieldProps[]>(() => [
     ],
   },
 ]);
+const basicFields = computed(() =>
+  fields.value.filter((f) =>
+    ["name", "enabled", "namespace"].includes(f.name ?? ""),
+  ),
+);
+const connectionFields = computed(() =>
+  fields.value.filter((f) => ["url", "upstreamHeaders"].includes(f.name ?? "")),
+);
+const healthFields = computed(() =>
+  fields.value.filter((f) =>
+    ["healthCheckEnabled", "healthCheckMethod", "publishMode"].includes(
+      f.name ?? "",
+    ),
+  ),
+);
+async function validateForms(onlyConnection = false) {
+  for (const group of [
+    { tab: "basic", fields: basicFields.value, form: template },
+    { tab: "connection", fields: connectionFields.value, form: connectionForm },
+    { tab: "health", fields: healthFields.value, form: healthForm },
+  ]) {
+    if (onlyConnection && group.tab !== "connection") continue;
+    const shape: Record<string, z.ZodType> = {};
+    for (const field of group.fields)
+      if (field.name && !field.disabled && field.zodType)
+        shape[field.name] =
+          field.required === false ? field.zodType.optional() : field.zodType;
+    const checked = z.object(shape).safeParse(newValues.value);
+    if (!checked.success) {
+      tab.value = group.tab;
+      await nextTick();
+      try {
+        await group.form.value?.validate();
+      } catch {
+        /* Field errors are shown by the form. */
+      }
+      throw new Error(checked.error.issues[0]?.message || "请检查必填字段");
+    }
+  }
+  try {
+    payload();
+  } catch (e) {
+    tab.value = "connection";
+    throw e;
+  }
+}
 function payload() {
   const value = newValues.value;
   const command: Record<string, unknown> = {
@@ -167,7 +222,8 @@ function payload() {
     protection: protection.value,
     publishMode: value.publishMode,
   };
-  if (value.id) command.version = props.model.version;
+  if (value.id)
+    command.version = savedServer.value?.version ?? props.model.version;
   if (clearHeaders.value) command.headers = {};
   else if (headersText.value.trim()) {
     let headers: unknown;
@@ -192,15 +248,23 @@ async function test() {
   error.value = "";
   clearTestSuccess();
   try {
-    await template.value?.validate();
+    await validateForms(true);
   } catch {
-    tab.value = "basic";
     error.value = "请检查必填字段";
     return;
   }
   try {
     testing.value = true;
-    const { data } = await useServersApi().test(payload());
+    const connection = payload();
+    const { data } = await useServersApi().test({
+      id: connection.id,
+      name: "连接测试",
+      namespace: "connection-test",
+      url: connection.url,
+      ...(connection.headers === undefined
+        ? {}
+        : { headers: connection.headers }),
+    });
     if (data.value.error) {
       error.value = data.value.error.message;
       return;
@@ -218,9 +282,16 @@ async function save(event: Event) {
   event.preventDefault();
   if (submitting.value || testing.value) return;
   try {
-    await template.value?.validate();
-  } catch {
-    tab.value = "basic";
+    await validateForms();
+  } catch (e) {
+    error.value = (e as Error).message;
+    return;
+  }
+  try {
+    notifications.value?.validate();
+  } catch (e) {
+    tab.value = "notifications";
+    error.value = (e as Error).message;
     return;
   }
   submitting.value = true;
@@ -266,6 +337,15 @@ async function submit() {
       return false;
     }
     const server = data.value.data;
+    savedServer.value = server;
+    Object.assign(newValues.value, { id: server.id, version: server.version });
+    try {
+      await notifications.value?.save(`server:${server.id}`);
+    } catch (e) {
+      tab.value = "notifications";
+      error.value = `服务已保存，但通知配置未保存：${(e as Error).message}`;
+      return false;
+    }
     toast.add({
       title:
         server.status === "error"
@@ -288,26 +368,27 @@ async function submit() {
 </script>
 
 <template>
-  <UModal
+  <USlideover
+    side="right"
     :title="`${action}MCP Server`"
     description="注册远程 Streamable HTTP 服务，保存后自动同步工具。上游协议版本自动协商。"
     :close="{ onClick: () => emit('close', false) }"
     :dismissible="false"
+    :ui="{
+      content: 'w-full sm:max-w-xl divide-y-0',
+      header: 'shrink-0 border-b border-default',
+      body: 'min-h-0 flex flex-1 flex-col overflow-hidden p-0 sm:p-0',
+      footer: 'w-full shrink-0 border-t border-default',
+    }"
   >
     <template #body>
-      <UTabs
-        v-model="tab"
-        :items="tabs"
-        size="sm"
-        :unmount-on-hide="false"
-        class="w-full"
-        :ui="{ content: 'pt-4' }"
-      >
-        <template #basic>
+      <DashboardSectionNav v-model="tab" :items="tabs" compact />
+      <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <section v-show="tab === 'basic'">
           <ProForm
             ref="template"
             :model-value="newValues"
-            :fields="fields"
+            :fields="basicFields"
             :loading="submitting"
             @update:model-value="
               (value: Partial<MCPServer>) => Object.assign(newValues, value)
@@ -322,18 +403,69 @@ async function submit() {
               :disabled="submitting"
             />
           </UFormField>
-        </template>
-        <template #protection>
+        </section>
+        <section v-show="tab === 'connection'">
+          <ProForm
+            ref="connectionForm"
+            :model-value="newValues"
+            :fields="connectionFields"
+            :loading="submitting"
+            @update:model-value="
+              (value: Partial<MCPServer>) => Object.assign(newValues, value)
+            "
+            @trigger-submit="save"
+          />
+          <div class="mt-5 flex items-center gap-3">
+            <UButton
+              :icon="testSucceeded ? 'i-lucide-check' : 'i-lucide-plug-zap'"
+              :color="testSucceeded ? 'success' : 'primary'"
+              :title="testSucceeded ? testDetails : undefined"
+              variant="soft"
+              class="min-w-28 justify-center"
+              :loading="testing"
+              :disabled="submitting"
+              @click="test"
+              ><span aria-live="polite">{{
+                testSucceeded ? "连接成功" : "测试连接"
+              }}</span></UButton
+            >
+            <span v-if="testSucceeded" class="text-xs text-muted">{{
+              testDetails
+            }}</span>
+          </div>
+        </section>
+        <section v-show="tab === 'health'">
+          <ProForm
+            ref="healthForm"
+            :model-value="newValues"
+            :fields="healthFields"
+            :loading="submitting"
+            @update:model-value="
+              (value: Partial<MCPServer>) => Object.assign(newValues, value)
+            "
+            @trigger-submit="save"
+          />
+        </section>
+        <section v-show="tab === 'notifications'">
+          <NotificationSettings
+            ref="notifications"
+            :scope="model.id ? `server:${model.id}` : 'global'"
+            :draft="!model.id"
+            embedded
+            :disabled="submitting"
+          />
+        </section>
+        <section v-show="tab === 'protection'">
           <CallProtectionFields
             v-model="protection"
             :bordered="false"
             :collapsible="false"
           />
-        </template>
-      </UTabs>
+        </section>
+      </div>
       <UAlert
         v-if="error"
-        class="mt-4"
+        class="mx-6 mb-4 shrink-0"
         color="error"
         variant="soft"
         title="操作未完成"
@@ -341,20 +473,16 @@ async function submit() {
       />
     </template>
     <template #footer>
-      <div class="flex w-full items-center justify-between gap-3">
-        <UButton
-          :icon="testSucceeded ? 'i-lucide-check' : 'i-lucide-plug-zap'"
-          :color="testSucceeded ? 'success' : 'primary'"
-          :title="testSucceeded ? testDetails : undefined"
-          variant="soft"
-          class="min-w-28 justify-center"
-          :loading="testing"
-          :disabled="submitting"
-          @click="test"
-          ><span aria-live="polite">{{
-            testSucceeded ? "连接成功" : "测试连接"
-          }}</span></UButton
-        >
+      <div class="flex w-full items-center justify-end gap-3">
+        <div v-if="tab === 'notifications' && notifications?.ready" class="mr-auto flex min-w-0 items-center gap-1.5 text-xs text-muted">
+          <template v-if="!notifications.overrideCount">
+            <UIcon name="i-lucide-link" class="size-3.5 shrink-0" />
+            <span>继承全局</span>
+          </template>
+          <NotificationConfirmReset v-else emphasized color="primary" label="恢复全局" action-label="恢复全局配置"
+            :loading="notifications.resetting" :disabled="notifications.resetDisabled"
+            @confirm="notifications.restoreGlobal()" />
+        </div>
         <div class="flex items-center gap-2">
           <UButton
             label="取消"
@@ -377,5 +505,5 @@ async function submit() {
         </div>
       </div>
     </template>
-  </UModal>
+  </USlideover>
 </template>

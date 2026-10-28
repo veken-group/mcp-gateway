@@ -67,6 +67,7 @@ const items = computed(() => [
       size: "xs" as const,
     },
   },
+  { label: "邮件告警记录", value: "notifications", slot: "notifications" },
 ]);
 </script>
 <template>
@@ -131,6 +132,14 @@ const items = computed(() => [
           :server-id="server.id"
           :mode="mode"
           :active="visible && tab === mode"
+          :revision="revision"
+        />
+      </template>
+      <template #notifications>
+        <NotificationRecords
+          v-if="visited.has('notifications')"
+          :scope="`server:${server.id}`"
+          :active="visible && tab === 'notifications'"
           :revision="revision"
         />
       </template>

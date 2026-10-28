@@ -13,6 +13,7 @@ export const globalBizMenus = [
     icon: "i-lucide-flask-conical",
     to: "/tool-playground",
   },
+  { label: "告警与通知", icon: "i-lucide-bell-ring", to: "/notifications" },
   { label: "工具变更", icon: "i-lucide-git-compare", to: "/tool-changes" },
   {
     label: "运行记录",
