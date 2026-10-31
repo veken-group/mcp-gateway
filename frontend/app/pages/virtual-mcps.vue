@@ -117,8 +117,8 @@ async function toggle(row: VirtualMCP) {
   const { data } = await api.setEnabled(row.id, !row.enabled);
   if (!data.value.error) await invalidate(row);
 }
-async function edit(row: VirtualMCP) {
-  const saved = await modal.open({ model: row }).result;
+async function edit(row: VirtualMCP, initialTab?: string) {
+  const saved = await modal.open({ model: row, initialTab }).result;
   if (saved) await invalidate(row);
   return Boolean(saved);
 }
@@ -168,11 +168,7 @@ async function copyEndpoint(row: VirtualMCP) {
       {
         label: '搜索配置',
         icon: 'i-lucide-search',
-        fn: (row: VirtualMCP) =>
-          navigateTo({
-            path: '/entry-search',
-            query: { scope: `virtual:${row.id}` },
-          }),
+        asyncFn: async (row: VirtualMCP) => { await edit(row, 'entry'); },
       },
       {
         label: '复制入口地址',
