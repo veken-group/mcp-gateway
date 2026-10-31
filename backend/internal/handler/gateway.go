@@ -58,7 +58,7 @@ func (h *Gateway) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrConflict):
 		status = 409
 		message = err.Error()
-	case errors.Is(err, service.ErrVirtualMCPDisabled):
+	case errors.Is(err, service.ErrVirtualMCPDisabled), errors.Is(err, service.ErrUnifiedMCPDisabled):
 		status = 403
 		message = err.Error()
 	case errors.As(err, &ce):

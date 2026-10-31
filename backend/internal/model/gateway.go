@@ -30,10 +30,14 @@ func GatewayName(namespace, name string) string {
 }
 
 type Server struct {
-	PublishMode        string `json:"publishMode" gorm:"default:auto"`
-	PublishedCatalogId uint   `json:"publishedCatalogId"`
-	LatestCatalogId    uint   `json:"latestCatalogId"`
-	PendingCatalogId   uint   `json:"pendingCatalogId"`
+	MCPAlias           *string `json:"-" gorm:"uniqueIndex"`
+	MCPPath            string  `json:"mcpPath" gorm:"-"`
+	ToolMode           string  `json:"toolMode" gorm:"-"`
+	ToolModeVersion    int64   `json:"toolModeVersion" gorm:"-"`
+	PublishMode        string  `json:"publishMode" gorm:"default:auto"`
+	PublishedCatalogId uint    `json:"publishedCatalogId"`
+	LatestCatalogId    uint    `json:"latestCatalogId"`
+	PendingCatalogId   uint    `json:"pendingCatalogId"`
 
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
 	infraModel.Base
@@ -58,6 +62,15 @@ type Server struct {
 }
 
 func (Server) TableName() string { return "mcp_servers" }
+func (m Server) EntryPath() string {
+	if m.MCPAlias != nil && *m.MCPAlias != "" {
+		return "/mcp/" + *m.MCPAlias
+	}
+	if m.Namespace != nil {
+		return "/mcp/" + *m.Namespace
+	}
+	return ""
+}
 func (m Server) WithOprFromReq(r *http.Request) infraModel.Crudable {
 	m.OprBy = infraModel.GetOprFromReq(r)
 	return m
@@ -88,6 +101,9 @@ func (m Tool) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
 
 // Headers is optional on update: omitted keeps credentials, {} clears them.
 type ServerInput struct {
+	MCPPath            *string            `json:"mcpPath"`
+	ToolMode           *string            `json:"toolMode"`
+	ToolModeVersion    *int64             `json:"toolModeVersion"`
 	PublishMode        *string            `json:"publishMode"`
 	Protection         *CallProtection    `json:"protection"`
 	Id                 uint               `json:"id"`

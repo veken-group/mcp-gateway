@@ -43,12 +43,18 @@ func (r *Gateway) VirtualMCPNameExists(ctx context.Context, name string, exclude
 }
 
 func (r *Gateway) VirtualMCPSlugExists(ctx context.Context, slug string, excludeId uint) (bool, error) {
-	q := r.DB.WithContext(ctx).Model(&model.VirtualMCP{}).Where("slug = ?", slug)
+	q := r.DB.WithContext(ctx).Unscoped().Model(&model.VirtualMCP{}).Where("slug = ?", slug)
 	if excludeId > 0 {
 		q = q.Where("id <> ?", excludeId)
 	}
 	var count int64
 	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	if err := r.DB.WithContext(ctx).Unscoped().Model(&model.Server{}).Where("COALESCE(NULLIF(mcp_alias, ''), namespace) = ?", slug).Count(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil

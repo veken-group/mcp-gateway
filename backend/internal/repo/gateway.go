@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	infraRepo "github.com/ronannnn/infra/repo"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
@@ -25,6 +26,11 @@ func (r *Gateway) Server(ctx context.Context, id uint) (*model.Server, error) {
 	var s model.Server
 	err := r.DB.WithContext(ctx).First(&s, id).Error
 	return &s, err
+}
+func (r *Gateway) ServerByMCPPath(ctx context.Context, slug string) (*model.Server, error) {
+	var server model.Server
+	err := r.DB.WithContext(ctx).Where("COALESCE(NULLIF(mcp_alias, ''), namespace) = ?", slug).First(&server).Error
+	return &server, err
 }
 func (r *Gateway) ListServers(ctx context.Context) ([]model.Server, error) {
 	servers := []model.Server{}
@@ -52,6 +58,26 @@ func (r *Gateway) populateServerViews(ctx context.Context, servers []model.Serve
 	if len(servers) == 0 {
 		return nil
 	}
+	scopes := make([]string, len(servers))
+	for i := range servers {
+		scopes[i] = fmt.Sprintf("server:%d", servers[i].Id)
+	}
+	var entries []model.SearchEntry
+	if err := r.DB.WithContext(ctx).Where("scope IN ?", scopes).Find(&entries).Error; err != nil {
+		return err
+	}
+	byScope := make(map[string]model.SearchEntry, len(entries))
+	for _, entry := range entries {
+		byScope[entry.Scope] = entry
+	}
+	for i := range servers {
+		entry, ok := byScope[scopes[i]]
+		servers[i].ToolMode = "direct"
+		if ok {
+			servers[i].ToolMode = entry.Mode
+			servers[i].ToolModeVersion = entry.Version
+		}
+	}
 	ids := make([]uint, len(servers))
 	for i := range servers {
 		ids[i] = servers[i].Id
@@ -69,6 +95,7 @@ func (r *Gateway) populateServerViews(ctx context.Context, servers []model.Serve
 	}
 	for i := range servers {
 		servers[i].ToolCount = byServer[servers[i].Id]
+		servers[i].MCPPath = servers[i].EntryPath()
 		headers := servers[i].Headers
 		servers[i].HasHeaders = headers != "" && headers != "{}" && headers != "null"
 	}

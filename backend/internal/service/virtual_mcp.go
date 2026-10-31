@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -106,7 +105,7 @@ func (s *Gateway) prepareVirtualMCP(ctx context.Context, id uint, in *model.Virt
 				return nil, nil, nil, nil, err
 			}
 			if exists {
-				return nil, nil, nil, nil, ConflictError{"slug 已被使用"}
+				return nil, nil, nil, nil, ConflictError{"入口路径已被 Server 或虚拟 MCP 使用"}
 			}
 		} else {
 			base := DeriveSlug(in.Name)
@@ -266,6 +265,8 @@ func (s *Gateway) validateVirtualMCPSources(ctx context.Context, inputs []model.
 }
 
 func (s *Gateway) SaveVirtualMCP(ctx context.Context, id uint, in model.VirtualMCPInput) (*model.VirtualMCPDetail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	value, sources, selected, warnings, err := s.prepareVirtualMCP(ctx, id, &in)
 	if err != nil {
 		return nil, err
@@ -487,45 +488,8 @@ func (s *Gateway) VirtualMCPServer(ctx context.Context, slug string) (*mcp.Serve
 	if !value.Enabled {
 		return nil, value, ErrVirtualMCPDisabled
 	}
-	resolved, err := s.Repo.EffectiveVirtualMCPTools(ctx, value.Id)
-	if err != nil {
-		return nil, nil, err
-	}
-	instructions := "集团 MCP 工具组合入口。工具名称包含来源 Server 的稳定命名空间。"
-	if strings.TrimSpace(value.Description) != "" {
-		instructions = value.Description
-	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Title: value.Name, Description: value.Description, Version: "0.1.0"}, &mcp.ServerOptions{
-		SupportedProtocolVersions: []string{model.ProtocolVersion},
-		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-		Instructions:              instructions,
-	})
-	for _, tool := range resolved {
-		var definition mcp.Tool
-		if err := json.Unmarshal([]byte(tool.Definition), &definition); err != nil {
-			if s.Health != nil && s.Health.log != nil {
-				s.Health.log.Errorw("virtual mcp tool definition is invalid", "virtualMcpId", value.Id, "toolId", tool.Id, "error", err)
-			}
-			continue
-		}
-		definition.Name = tool.GatewayName
-		server.AddTool(&definition, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			current, err := s.Repo.VirtualMCP(ctx, value.Id)
-			if err != nil || !current.Enabled {
-				return nil, errors.New("虚拟 MCP 已停用")
-			}
-			callable, sourceServer, ok, err := s.Repo.VirtualMCPToolCallable(ctx, value.Id, tool.ServerId, tool.Name)
-			if err != nil {
-				return nil, err
-			}
-			if !ok || !callable.Enabled || !sourceServer.Enabled {
-				return nil, errors.New("工具不在当前虚拟 MCP 中或已停用")
-			}
-			return s.routeToolCall(ctx, request, callable, &sourceServer, current)
-		})
-	}
-	server.AddReceivingMiddleware(s.Calls.Middleware)
-	return server, value, nil
+	server, err := s.entryMCPServer(ctx, fmt.Sprintf("virtual:%d", value.Id))
+	return server, value, err
 }
 
 func uniqueConflict(err error) error {

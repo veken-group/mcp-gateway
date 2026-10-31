@@ -116,6 +116,8 @@ func (r *Recorder) Route(ctx context.Context, tool *model.Tool, server *model.Se
 	if c == nil {
 		return
 	}
+	// A meta-tool call is attributed to the actual routed tool for per-tool monitoring.
+	c.record.GatewayToolName = tool.GatewayName
 	c.record.ServerId = server.Id
 	c.record.ServerName = bounded(*server.Name, 100)
 	c.record.Namespace = *server.Namespace

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -30,6 +29,7 @@ var (
 )
 
 var ErrNotFound = errors.New("记录不存在")
+var ErrUnifiedMCPDisabled = errors.New("统一 /mcp 入口已停用")
 var ErrConflict = errors.New("命名空间已被使用")
 
 type ValidationError struct{ Message string }
@@ -42,6 +42,10 @@ type Gateway struct {
 	Health                  *Health
 	Calls                   *observation.Recorder
 	mu                      sync.Mutex
+	searchIndexMu           sync.Mutex
+	searchIndexes           map[string]*lexicalSearchIndex
+	rerankMu                sync.Mutex
+	rerankCache             map[string]rerankCacheEntry
 	processStartedAt        time.Time
 	ProtectionDefaults      model.CallProtectionPolicy
 	limiterOnce             sync.Once
@@ -66,6 +70,9 @@ func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway
 }
 
 func validateInput(in *model.ServerInput) error {
+	if in.ToolMode != nil && *in.ToolMode != "direct" && *in.ToolMode != "search" {
+		return ValidationError{"工具提供方式须为直接提供或按需搜索"}
+	}
 	if in.PublishMode != nil && *in.PublishMode != "auto" && *in.PublishMode != "manual" {
 		return ValidationError{"发布模式须为自动或手动"}
 	}
@@ -142,6 +149,9 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if existing > 0 {
 		return nil, ErrConflict
 	}
+	if err := s.assignServerMCPPath(ctx, server, id, in); err != nil {
+		return nil, err
+	}
 	oldURL := server.URL
 	oldEnabled, oldHealthEnabled, oldHealthMethod := server.Enabled, server.HealthCheckEnabled, server.HealthCheckMethod
 	headersChanged := false
@@ -181,9 +191,11 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 			}
 			if !requested {
 				server.HealthCheckEnabled = false
-				return tx.Model(&model.Server{}).Where("id = ?", server.Id).UpdateColumn("health_check_enabled", false).Error
+				if err := tx.Model(&model.Server{}).Where("id = ?", server.Id).UpdateColumn("health_check_enabled", false).Error; err != nil {
+					return err
+				}
 			}
-			return nil
+			return saveServerToolMode(ctx, tx, server.Id, in)
 		}); err != nil {
 			return nil, err
 		}
@@ -207,9 +219,12 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
 			if result != nil {
 				return result
+			}
+			if err := saveServerToolMode(ctx, tx, server.Id, in); err != nil {
+				return err
 			}
 			if healthChanged {
 				kind := "config_reset"
@@ -360,34 +375,7 @@ func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) 
 }
 
 func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
-	tools, err := s.Repo.Tools(ctx, true)
-	if err != nil {
-		return nil, err
-	}
-	gateway := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Version: "0.1.0"}, &mcp.ServerOptions{
-		SupportedProtocolVersions: []string{model.ProtocolVersion}, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-		Instructions: "集团 MCP 工具统一入口。工具名称包含来源 Server 的稳定命名空间。",
-	})
-	for _, row := range tools {
-		var definition mcp.Tool
-		if err = json.Unmarshal([]byte(row.Definition), &definition); err != nil {
-			return nil, err
-		}
-		definition.Name = row.GatewayName
-		gateway.AddTool(&definition, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var current model.Tool
-			if err := s.Repo.DB.WithContext(ctx).First(&current, row.Id).Error; err != nil {
-				return nil, fmt.Errorf("工具已移除，请刷新工具列表")
-			}
-			server, err := s.Repo.Server(ctx, current.ServerId)
-			if err != nil || !server.Enabled || !current.Enabled {
-				return nil, errors.New("工具或所属 Server 已停用")
-			}
-			return s.routeToolCall(ctx, request, current, server, nil)
-		})
-	}
-	gateway.AddReceivingMiddleware(s.Calls.Middleware)
-	return gateway, nil
+	return s.entryMCPServer(ctx, "global")
 }
 
 // routeToolCall owns the shared upstream connection and call path for both the
