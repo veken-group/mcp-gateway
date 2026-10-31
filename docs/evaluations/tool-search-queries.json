@@ -1,0 +1,14 @@
+[
+  {"id":"exact-name","scope":"server:7","category":"exact","query":"nuxt-ui__get-component-metadata","expected":["nuxt-ui__get-component-metadata"]},
+  {"id":"parameter-name","scope":"server:7","category":"parameter","query":"sections","expected":["nuxt-ui__get-component"]},
+  {"id":"parameter-description","scope":"server:7","category":"parameter","query":"raw recursive prop schemas","expected":["nuxt-ui__get-component-metadata"]},
+  {"id":"english-props","scope":"server:7","category":"similar-tools","query":"retrieve component props slots events","expected":["nuxt-ui__get-component-metadata"]},
+  {"id":"english-source","scope":"server:7","category":"similar-tools","query":"retrieve the source code of a UI example","expected":["nuxt-ui__get-example"]},
+  {"id":"english-discovery","scope":"server:7","category":"similar-tools","query":"find a segmented control component","expected":["nuxt-ui__search-components"]},
+  {"id":"chinese-props","scope":"server:7","category":"multilingual","query":"nuxtui button属性有哪些","expected":["nuxt-ui__get-component-metadata"]},
+  {"id":"chinese-props-detail","scope":"server:7","category":"multilingual","query":"查看 Button 组件的属性、插槽和事件定义","expected":["nuxt-ui__get-component-metadata"]},
+  {"id":"chinese-example","scope":"server:7","category":"multilingual","query":"获取示例的源代码","expected":["nuxt-ui__get-example"]},
+  {"id":"chinese-composable","scope":"server:7","category":"multilingual","query":"查找 useToast 组合式函数","expected":["nuxt-ui__search-composables"]},
+  {"id":"unserved-flight","scope":"server:7","category":"unserved","query":"预约明天北京到上海的机票","expected":[]},
+  {"id":"unserved-weather","scope":"server:7","category":"unserved","query":"查询上海明天的天气预报","expected":[]}
+]

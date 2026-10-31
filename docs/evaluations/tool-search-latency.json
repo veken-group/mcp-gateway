@@ -1,0 +1,36 @@
+{
+  "evaluated_at": "2026-10-31T08:45:46.453611+00:00",
+  "note": "Same query three times after backend restart; includes query embedding/network. Shortlist, catalog and model settings unchanged. Cache is exact and not shared across scopes.",
+  "runs": [
+    {
+      "request": 1,
+      "latency_ms": 2008.1,
+      "reranked": true,
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component"
+      ],
+      "warning": null
+    },
+    {
+      "request": 2,
+      "latency_ms": 394.5,
+      "reranked": true,
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component"
+      ],
+      "warning": null
+    },
+    {
+      "request": 3,
+      "latency_ms": 199.4,
+      "reranked": true,
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component"
+      ],
+      "warning": null
+    }
+  ]
+}

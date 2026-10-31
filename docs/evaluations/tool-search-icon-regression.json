@@ -1,0 +1,10 @@
+{
+  "query": "使用正确的icon",
+  "thinking": "disabled",
+  "latency_ms": 1654.5,
+  "reranked": true,
+  "warning": null,
+  "names": [
+    "nuxt-ui__search-icons"
+  ]
+}

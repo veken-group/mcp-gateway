@@ -1,0 +1,330 @@
+{
+  "evaluated_at": "2026-10-31T08:26:43.937147+00:00",
+  "embedding": {
+    "model": "text-embedding-v4"
+  },
+  "settings_version": 21,
+  "limit": 5,
+  "legacy_api": true,
+  "summary": {
+    "hybrid": {
+      "queries": 12,
+      "errors": 0,
+      "top1": 0.8,
+      "recall_at_k": 1.0,
+      "unserved_empty_rate": 0.5,
+      "limit_violations": 9,
+      "mean_latency_ms": 281.6
+    }
+  },
+  "cases": [
+    {
+      "id": "exact-name",
+      "scope": "server:7",
+      "category": "exact",
+      "query": "nuxt-ui__get-component-metadata",
+      "expected": [
+        "nuxt-ui__get-component-metadata"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__get-example",
+        "nuxt-ui__get-migration-guide"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": false,
+      "warning": null,
+      "latency_ms": 384.2
+    },
+    {
+      "id": "parameter-name",
+      "scope": "server:7",
+      "category": "parameter",
+      "query": "sections",
+      "expected": [
+        "nuxt-ui__get-component"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__get-component",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__search-components",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-example",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__get-template",
+        "nuxt-ui__list-templates",
+        "nuxt-ui__search-icons"
+      ],
+      "first_hit": false,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 224.1
+    },
+    {
+      "id": "parameter-description",
+      "scope": "server:7",
+      "category": "parameter",
+      "query": "raw recursive prop schemas",
+      "expected": [
+        "nuxt-ui__get-component-metadata"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component",
+        "nuxt-ui__search-components",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__get-example",
+        "nuxt-ui__search-icons",
+        "nuxt-ui__get-template",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__get-migration-guide"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 445.8
+    },
+    {
+      "id": "english-props",
+      "scope": "server:7",
+      "category": "similar-tools",
+      "query": "retrieve component props slots events",
+      "expected": [
+        "nuxt-ui__get-component-metadata"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__search-components",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-example",
+        "nuxt-ui__get-template",
+        "nuxt-ui__search-icons"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 338.8
+    },
+    {
+      "id": "english-source",
+      "scope": "server:7",
+      "category": "similar-tools",
+      "query": "retrieve the source code of a UI example",
+      "expected": [
+        "nuxt-ui__get-example"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-example",
+        "nuxt-ui__list-examples",
+        "nuxt-ui__get-template",
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__search-icons",
+        "nuxt-ui__list-templates"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 257.1
+    },
+    {
+      "id": "english-discovery",
+      "scope": "server:7",
+      "category": "similar-tools",
+      "query": "find a segmented control component",
+      "expected": [
+        "nuxt-ui__search-components"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__search-components",
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__get-example",
+        "nuxt-ui__search-icons",
+        "nuxt-ui__get-template",
+        "nuxt-ui__list-templates",
+        "nuxt-ui__get-migration-guide"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 401.5
+    },
+    {
+      "id": "chinese-props",
+      "scope": "server:7",
+      "category": "multilingual",
+      "query": "nuxtui button属性有哪些",
+      "expected": [
+        "nuxt-ui__get-component-metadata"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__search-components",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__list-examples",
+        "nuxt-ui__get-template",
+        "nuxt-ui__get-example",
+        "nuxt-ui__list-templates",
+        "nuxt-ui__get-migration-guide"
+      ],
+      "first_hit": false,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 232.1
+    },
+    {
+      "id": "chinese-props-detail",
+      "scope": "server:7",
+      "category": "multilingual",
+      "query": "查看 Button 组件的属性、插槽和事件定义",
+      "expected": [
+        "nuxt-ui__get-component-metadata"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__get-component",
+        "nuxt-ui__search-components",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__list-examples",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__get-example",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__get-template"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 250.1
+    },
+    {
+      "id": "chinese-example",
+      "scope": "server:7",
+      "category": "multilingual",
+      "query": "获取示例的源代码",
+      "expected": [
+        "nuxt-ui__get-example"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-example",
+        "nuxt-ui__list-examples",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-template",
+        "nuxt-ui__get-component",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__search-composables",
+        "nuxt-ui__search-components",
+        "nuxt-ui__list-templates"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 205.2
+    },
+    {
+      "id": "chinese-composable",
+      "scope": "server:7",
+      "category": "multilingual",
+      "query": "查找 useToast 组合式函数",
+      "expected": [
+        "nuxt-ui__search-composables"
+      ],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__search-composables",
+        "nuxt-ui__search-components",
+        "nuxt-ui__get-component",
+        "nuxt-ui__get-component-metadata",
+        "nuxt-ui__search-icons",
+        "nuxt-ui__search-documentation",
+        "nuxt-ui__get-migration-guide",
+        "nuxt-ui__get-example",
+        "nuxt-ui__get-documentation-page",
+        "nuxt-ui__list-examples"
+      ],
+      "first_hit": true,
+      "recall_at_k": 1.0,
+      "correctly_empty": null,
+      "exceeds_limit": true,
+      "warning": null,
+      "latency_ms": 214.1
+    },
+    {
+      "id": "unserved-flight",
+      "scope": "server:7",
+      "category": "unserved",
+      "query": "预约明天北京到上海的机票",
+      "expected": [],
+      "strategy": "hybrid",
+      "names": [
+        "nuxt-ui__get-migration-guide"
+      ],
+      "first_hit": false,
+      "recall_at_k": null,
+      "correctly_empty": false,
+      "exceeds_limit": false,
+      "warning": null,
+      "latency_ms": 219.8
+    },
+    {
+      "id": "unserved-weather",
+      "scope": "server:7",
+      "category": "unserved",
+      "query": "查询上海明天的天气预报",
+      "expected": [],
+      "strategy": "hybrid",
+      "names": [],
+      "first_hit": false,
+      "recall_at_k": null,
+      "correctly_empty": true,
+      "exceeds_limit": false,
+      "warning": null,
+      "latency_ms": 206.0
+    }
+  ],
+  "note": "A small labeled catalog-specific sample, not a general benchmark. Permission isolation is covered by automated tests."
+}

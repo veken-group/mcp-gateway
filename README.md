@@ -136,6 +136,10 @@ sampler-arg = 1.0
 
 查询使用 go-infra `Query`：`pagination`、`whereQuery` 和 `orderQuery`。分页从 1 开始、每页最多 500 条；`pageNum: 0, pageSize: 0` 用于全量导出。列表返回 `{list,total,pageNum,pageSize}`，count 返回数量。允许嵌套条件组与公开目录字段，禁止查询凭证、任意 SQL 或自定义字段；列表只返回凭证是否已配置。
 
+## 按需工具搜索
+
+统一入口 `/mcp`、单 Server 入口 `/mcp/{namespace}` 与虚拟入口 `/mcp/{slug}` 可独立选择直接暴露或搜索模式。搜索模式仅暴露 `search_tools`、`describe_tool`、`execute_tool`，支持关键词 + 向量混合检索、工具增强与入口描述草稿审核；两个 AI 生成开关默认关闭。统一入口配置位于独立管理页面。模型接口、索引更新、范围隔离与管理 API 见 [按需工具搜索](docs/tool-search.md)。
+
 ## 协议范围
 
 本版支持 **MCP 2026-07-28** 的 Streamable HTTP，通过官方 Go SDK v1.8.0 实现：
