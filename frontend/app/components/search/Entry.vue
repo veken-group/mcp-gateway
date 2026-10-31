@@ -20,6 +20,10 @@ const tabs = computed(() => [
     ? [{ label: "LLM 配置", value: "models", slot: "models" }]
     : []),
 ]);
+const modeDescription = computed(() => props.scope.startsWith("virtual:")
+  ? "仅作用于当前虚拟 MCP 的独立入口，模式选择后立即保存；来源工具以已保存配置为准。"
+  : "仅作用于当前 Server 的独立入口，模式选择后立即保存。",
+);
 const request = useToolTestClient();
 const toast = useToast();
 const entry = ref<SearchEntry>(),
@@ -239,6 +243,7 @@ async function indexTools(force = false) {
       previousRemaining = value.remaining;
       cursor = value.nextCursor;
     } while (!controller.signal.aborted);
+    if (run === indexRun && !controller.signal.aborted) indexProgress.value = "";
   } catch (e) {
     if (run !== indexRun || controller.signal.aborted) return;
     indexProgress.value = `索引更新未完成：${(e as Error).message}。已完成的索引已保留。`;
@@ -360,10 +365,10 @@ onBeforeUnmount(() => {
       <template #settings>
         <div class="space-y-8">
           <slot name="before-mode" />
-          <SettingsSection v-if="embedded" title="工具提供方式" description="仅作用于当前 Server 的独立入口，模式选择后立即保存。">
+          <SettingsSection v-if="embedded" title="工具提供方式" :description="modeDescription">
             <SettingsCard>
               <SettingsRow label="工具提供方式" description="直接提供全部工具定义；按需搜索通过搜索、查看定义和执行三个入口工具调用。" responsive>
-                <USelect :model-value="mode" :items="[{ label: '直接提供', value: 'direct' }, { label: '按需搜索', value: 'search' }]" aria-label="工具提供方式" class="w-full sm:w-56" :disabled="busy" :loading="busy" @update:model-value="saveMode" />
+                <USelect :model-value="mode" :items="[{ label: '直接提供', value: 'direct' }, { label: '按需搜索', value: 'search' }]" aria-label="工具提供方式" class="w-32" :disabled="busy" :loading="busy" @update:model-value="saveMode" />
               </SettingsRow>
               <SettingsRow label="范围内可用工具" description="当前入口内已启用、可调用的工具数量。" responsive>
                 <span class="text-sm tabular-nums">{{ entry.toolCount }} 个</span>
@@ -390,7 +395,7 @@ onBeforeUnmount(() => {
                     { label: '按需搜索', value: 'search' },
                   ]"
                   aria-label="工具提供方式"
-                  class="w-40"
+                  class="w-32"
                   :disabled="busy"
                   :loading="busy"
                   @update:model-value="saveMode"
@@ -409,7 +414,7 @@ onBeforeUnmount(() => {
               <SettingsRow
                 label="已索引工具"
                 :description="
-                  settings?.embedding.baseURL ? '更新仅补充缺失或已变化的索引；更多操作可重建当前范围的全部索引。' : '尚未配置 Embedding 模型，当前仍可使用关键词检索。'
+                  settings?.embedding.baseURL ? '更新仅补充缺失或变化项；重建全部会重新生成当前范围的所有向量。' : '尚未配置 Embedding 模型，当前仍可使用关键词检索。'
                 "
                 stacked
               >
@@ -419,7 +424,7 @@ onBeforeUnmount(() => {
                     aria-label="有效向量索引"
                     >{{ entry.indexedCount }} / {{ entry.toolCount }} 个工具</span
                   >
-                  <template v-if="settings?.embedding.baseURL">
+                  <UFieldGroup v-if="settings?.embedding.baseURL">
                     <UButton
                       label="更新索引"
                       icon="i-lucide-refresh-cw"
@@ -433,29 +438,27 @@ onBeforeUnmount(() => {
                       v-if="indexing"
                       label="停止"
                       color="neutral"
-                      variant="ghost"
+                      variant="outline"
                       @click="stopIndexing"
                     />
                     <UDropdownMenu
                       v-else
-                      :items="[
-                        {
-                          label: '重建全部索引',
-                          icon: 'i-lucide-database',
-                          disabled: busy,
-                          onSelect: () => indexTools(true),
-                        },
-                      ]"
+                      :items="[{
+                        label: '重建全部索引',
+                        icon: 'i-lucide-database',
+                        disabled: busy,
+                        onSelect: () => indexTools(true),
+                      }]"
                     >
                       <UButton
-                        icon="i-lucide-ellipsis"
                         aria-label="索引操作"
+                        icon="i-lucide-ellipsis"
                         color="neutral"
-                        variant="ghost"
+                        variant="outline"
                         :disabled="busy"
                       />
                     </UDropdownMenu>
-                  </template>
+                  </UFieldGroup>
                   <UButton
                     v-else
                     to="/unified-entry?tab=models"
@@ -517,7 +520,7 @@ onBeforeUnmount(() => {
               </SettingsRow>
               <template #footer>
                 <div class="flex w-full flex-wrap items-center justify-between gap-3">
-                  <div class="flex items-center gap-1">
+                  <UFieldGroup>
                     <UTooltip
                       :text="
                         settings?.entryGenerationEnabled
@@ -525,27 +528,26 @@ onBeforeUnmount(() => {
                           : '请先在统一入口的 LLM 配置中开启入口描述生成'
                       "
                     >
-                      <span
-                        ><UButton
-                          :label="completed === 'generate' ? '已全部生成' : 'AI 生成全部'"
-                          :icon="completed === 'generate' ? 'i-lucide-check' : 'i-lucide-sparkles'"
-                          aria-live="polite"
-                          :color="completed === 'generate' ? 'success' : 'neutral'"
-                          variant="ghost"
-                          :loading="generatingField === 'all'"
-                          :disabled="busy || !settings?.entryGenerationEnabled"
-                          @click="update('generate')"
-                      /></span>
+                      <UButton
+                        :label="completed === 'generate' ? '已全部生成' : 'AI 生成全部'"
+                        :icon="completed === 'generate' ? 'i-lucide-check' : 'i-lucide-sparkles'"
+                        aria-live="polite"
+                        :color="completed === 'generate' ? 'success' : 'neutral'"
+                        variant="outline"
+                        :loading="generatingField === 'all'"
+                        :disabled="busy || !settings?.entryGenerationEnabled"
+                        @click="update('generate')"
+                      />
                     </UTooltip>
                     <UDropdownMenu :items="descriptionActions"
                       ><UButton
                         icon="i-lucide-ellipsis"
                         aria-label="描述操作"
                         color="neutral"
-                        variant="ghost"
+                        variant="outline"
                         :disabled="busy"
                     /></UDropdownMenu>
-                  </div>
+                  </UFieldGroup>
                   <div class="flex gap-2">
                     <UButton
                       :label="completed === 'draft' ? '已保存' : '保存草稿'"
