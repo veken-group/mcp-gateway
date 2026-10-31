@@ -71,24 +71,43 @@ const timings = computed(() =>
         variant="soft"
         class="mb-4"
       />
-      <ProseCodeGroup
+      <ContentTabs
         v-if="output.result"
         :key="output.call.callId"
+        :items="[
+          {
+            label: '内容',
+            value: 'content',
+            slot: 'content',
+            icon: 'i-lucide-file-code',
+          },
+          {
+            label: '原始 JSON',
+            value: 'raw',
+            slot: 'raw',
+            icon: 'i-lucide-braces',
+          },
+        ]"
+        default-value="content"
         class="my-0 [&_pre]:max-h-96 [&_pre]:overflow-auto"
       >
-        <McpCodeBlock
-          label="内容"
-          icon="i-lucide-file-code"
-          :code="resultPreview.code"
-          :language="resultPreview.language"
-        />
-        <McpCodeBlock
-          label="原始 JSON"
-          icon="i-lucide-braces"
-          :code="JSON.stringify(output.result, null, 2)"
-          language="json"
-        />
-      </ProseCodeGroup>
+        <template #content
+          ><McpCodeBlock
+            hide-header
+            label="内容"
+            icon="i-lucide-file-code"
+            :code="resultPreview.code"
+            :language="resultPreview.language"
+          /> </template
+        ><template #raw
+          ><McpCodeBlock
+            hide-header
+            label="原始 JSON"
+            icon="i-lucide-braces"
+            :code="JSON.stringify(output.result, null, 2)"
+            language="json"
+          /> </template
+      ></ContentTabs>
       <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
         <div
           v-for="timing in timings"

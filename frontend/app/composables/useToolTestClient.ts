@@ -8,12 +8,18 @@ export function useToolTestClient() {
       body?: Record<string, unknown>;
       query?: Record<string, string | number>;
       signal?: AbortSignal;
+      timeout?: number;
     } = {},
   ): Promise<T> {
+    const deadline = options.timeout ? AbortSignal.timeout(options.timeout) : undefined;
+    const signal = options.signal && deadline
+      ? AbortSignal.any([options.signal, deadline])
+      : options.signal ?? deadline;
     return await api<T>(path, {
       ...options,
+      signal,
       retry: 0,
-      timeout: 0,
+      timeout: options.timeout ?? 0,
       onRequestError() {},
       onResponse({ response }) {
         const envelope = response._data;

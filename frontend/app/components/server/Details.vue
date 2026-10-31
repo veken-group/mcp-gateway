@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { customCallProtectionFields } from "~/constants/callProtection";
 import { useExpansionWidth } from "~/composables/monitor/useExpansionWidth";
 const expansion = useTemplateRef<HTMLElement>("expansion");
 const expansionWidth = useExpansionWidth(expansion);
 import type { MCPServer } from "~/types/gateway";
 import { useServerActions } from "~/composables/server/useServerActions";
 const props = defineProps<{ server: MCPServer; revision: number }>();
+const hasCustomProtection = computed(() => customCallProtectionFields(props.server.protection).length > 0);
 const emit = defineEmits<{ changed: [] }>();
 const actions = useServerActions();
 const toast = useToast();
@@ -40,6 +42,7 @@ async function runAction(action: "health" | "sync") {
   }
 }
 const tab = ref("config");
+const availableToolCount = ref<number>();
 const toolbarId = `server-toolbar-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
 const visible = ref(true);
 onActivated(() => (visible.value = true));
@@ -51,23 +54,18 @@ const awaitingManualSync = computed(
     props.server.publishMode === "manual" && !!props.server.pendingCatalogId,
 );
 const items = computed(() => [
-  { label: "接入", value: "config", slot: "config" },
-  { label: "调用", value: "calls", slot: "calls" },
-  { label: "事件", value: "events", slot: "events" },
+  { label: "配置", value: "config", slot: "config", icon: "i-lucide-settings-2" },
   {
-    label: "工具",
-    value: "tools",
-    slot: "tools",
+    label: "工具", value: "tools", slot: "tools", icon: "i-lucide-wrench",
     badge: {
       label: awaitingManualSync.value ? "待同步" : props.server.toolCount,
-      color: awaitingManualSync.value
-        ? ("warning" as const)
-        : ("neutral" as const),
-      variant: "soft" as const,
-      size: "xs" as const,
+      color: awaitingManualSync.value ? ("warning" as const) : ("neutral" as const),
+      variant: "soft" as const, size: "xs" as const,
     },
   },
-  { label: "邮件告警记录", value: "notifications", slot: "notifications" },
+  { label: "调用", value: "calls", slot: "calls", icon: "i-lucide-activity" },
+  { label: "事件", value: "events", slot: "events", icon: "i-lucide-history" },
+  { label: "邮件记录", value: "notifications", slot: "notifications", icon: "i-lucide-bell" },
 ]);
 </script>
 <template>
@@ -78,46 +76,18 @@ const items = computed(() => [
     }"
     class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
-    <UTabs
+    <ContentTabs
+      nav-class="rounded-md border border-default bg-muted px-4"
+      content-class="monitor-expansion-content"
       v-model="tab"
       :items="items"
       :unmount-on-hide="false"
-      variant="link"
       class="min-w-0"
-      :ui="{
-        root: 'gap-0',
-        list: 'monitor-expansion-tabs mb-0 min-h-11 items-center flex-wrap gap-x-1 gap-y-1 p-1 bg-default',
-        indicator: 'hidden',
-        trigger: 'monitor-expansion-tab px-3 text-sm font-medium',
-        content: 'monitor-expansion-content min-w-0 rounded-none',
-      }"
     >
       <template #list-trailing>
         <div
           class="ml-auto flex flex-wrap items-center justify-end gap-2 pl-3 pr-2"
         >
-          <template v-if="tab === 'events'">
-            <UButton
-              label="检查健康"
-              icon="i-lucide-heart-pulse"
-              variant="ghost"
-              color="neutral"
-              size="xs"
-              :loading="checking"
-              :disabled="!canCheck || syncing"
-              @click="runAction('health')"
-            />
-            <UButton
-              label="同步工具"
-              icon="i-lucide-arrow-right-left"
-              variant="ghost"
-              color="neutral"
-              size="xs"
-              :loading="syncing"
-              :disabled="!server.enabled || checking"
-              @click="runAction('sync')"
-            />
-          </template>
           <div :id="toolbarId" class="flex items-center" />
           <MonitorRange v-if="tab === 'calls' || tab === 'events'" />
         </div>
@@ -136,12 +106,9 @@ const items = computed(() => [
         />
       </template>
       <template #notifications>
-        <NotificationRecords
-          v-if="visited.has('notifications')"
-          :scope="`server:${server.id}`"
-          :active="visible && tab === 'notifications'"
-          :revision="revision"
-        />
+        <div v-if="visited.has('notifications')" class="space-y-6 p-4">
+          <NotificationRecords :scope="`server:${server.id}`" :active="visible && tab === 'notifications'" :revision="revision" />
+        </div>
       </template>
       <template #tools
         ><ServerTools
@@ -151,15 +118,34 @@ const items = computed(() => [
           :active="visible && tab === 'tools'"
           @changed="emit('changed')"
       /></template>
-      <template #config
-        ><MonitorPanel
-          v-if="visited.has('config')"
-          :server-id="server.id"
-          mode="config"
-          :active="visible && tab === 'config'"
-          :revision="revision"
-          ><ServerBasicInfo :server="server" /></MonitorPanel
-      ></template>
-    </UTabs>
+      <template #config>
+        <div v-if="visited.has('config')" class="grid gap-3 pb-3">
+          <div class="grid gap-3 xl:grid-cols-2">
+            <ServerBasicInfo :server="server" section="basic" :available-tool-count="availableToolCount" compact />
+            <ServerBasicInfo :server="server" section="connection" compact />
+          </div>
+          <div class="grid items-start gap-3 xl:grid-cols-2">
+          <DetailLayout compact description-tooltip title="客户端接入" icon="i-lucide-route" description="客户端 → 网关；使用下方地址接入，仅提供当前 Server 的工具，提供方式可独立配置。">
+            <template #body>
+            <div class="p-4">
+              <McpConnectCard :path="server.mcpPath || `/mcp/${server.namespace}`" bare compact />
+            </div>
+            <SearchSummary @loaded="availableToolCount = $event.toolCount" :scope="`server:${server.id}`" :active="visible && tab === 'config'" :revision="revision" compact />
+            </template>
+          </DetailLayout>
+            <NotificationSettingsSummary :scope="`server:${server.id}`" :active="visible && tab === 'config'" :revision="revision" />
+          </div>
+          <div class="grid gap-3" :class="hasCustomProtection ? 'xl:grid-cols-2' : ''">
+            <ServerBasicInfo :server="server" section="health" compact>
+              <template #actions>
+                <UButton label="检查健康" icon="i-lucide-heart-pulse" variant="ghost" color="neutral" size="xs" :loading="checking" :disabled="!canCheck || syncing" @click="runAction('health')" />
+                <UButton label="同步工具" icon="i-lucide-arrow-right-left" variant="ghost" color="neutral" size="xs" :loading="syncing" :disabled="!server.enabled || checking" @click="runAction('sync')" />
+              </template>
+            </ServerBasicInfo>
+            <CallProtectionSummary v-if="hasCustomProtection" :policy="server.protection" compact />
+          </div>
+        </div>
+      </template>
+    </ContentTabs>
   </div>
 </template>

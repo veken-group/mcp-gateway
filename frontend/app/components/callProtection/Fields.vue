@@ -1,53 +1,16 @@
 <script setup lang="ts">
+import { callProtectionFields as fields } from "~/constants/callProtection";
 import type {
   CallProtection,
   CallProtectionPolicy,
 } from "~/types/callProtection";
-withDefaults(defineProps<{ bordered?: boolean; collapsible?: boolean }>(), {
+withDefaults(defineProps<{ bordered?: boolean; collapsible?: boolean; settings?: boolean }>(), {
   bordered: true,
   collapsible: true,
 });
 const model = defineModel<CallProtection>({ required: true });
 const defaults = ref<CallProtectionPolicy>();
 const error = ref("");
-const fields: {
-  key: keyof CallProtectionPolicy;
-  label: string;
-  min: number;
-  max: number;
-  help?: string;
-}[] = [
-  { key: "maxConcurrent", label: "最大并发", min: 1, max: 10000 },
-  {
-    key: "maxQueued",
-    label: "最多排队",
-    min: 0,
-    max: 10000,
-    help: "0 表示不排队",
-  },
-  { key: "queueTimeoutMs", label: "排队超时（ms）", min: 0, max: 60000 },
-  { key: "connectTimeoutMs", label: "连接超时（ms）", min: 1, max: 3600000 },
-  {
-    key: "executeTimeoutMs",
-    label: "工具执行超时（ms）",
-    min: 1,
-    max: 3600000,
-  },
-  {
-    key: "totalTimeoutMs",
-    label: "总超时（ms）",
-    min: 1,
-    max: 3600000,
-    help: "覆盖校验、排队、连接和执行",
-  },
-  {
-    key: "requestsPerSecond",
-    label: "每秒请求数",
-    min: 0,
-    max: 100000,
-    help: "0 表示不限频",
-  },
-];
 function update(key: keyof CallProtectionPolicy, value: string | number) {
   model.value = { ...model.value, [key]: value === "" ? null : Number(value) };
 }
@@ -69,7 +32,19 @@ async function load() {
 onMounted(load);
 </script>
 <template>
-  <component
+  <div v-if="settings" class="space-y-3">
+    <p v-if="error" role="alert" class="text-sm text-error">{{ error }} <UButton label="重试" variant="link" @click="load" /></p>
+    <SettingsCard>
+      <SettingsRow v-for="field in fields" :key="field.key" :label="field.label" :description="field.help || '留空继承后台默认值。'" responsive>
+        <UInput :model-value="model[field.key] == null ? '' : String(model[field.key])" type="number" :aria-label="field.label" :min="field.min" :max="field.max" :step="1"
+          :placeholder="defaults ? `默认 ${defaults[field.key]}` : '继承后台配置'" class="w-full sm:w-40" @update:model-value="update(field.key, $event)" />
+      </SettingsRow>
+      <template v-if="Object.values(model).some((value) => value != null)" #footer>
+        <UButton label="全部恢复默认" variant="link" color="neutral" size="sm" @click="model = {}" />
+      </template>
+    </SettingsCard>
+  </div>
+  <component v-else
     :is="collapsible ? 'details' : 'div'"
     class="group"
     :class="bordered ? 'rounded-lg border border-default' : ''"

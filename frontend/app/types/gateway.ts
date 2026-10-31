@@ -1,5 +1,8 @@
 import type { CallProtection } from "~/types/callProtection";
 export interface MCPServer {
+  mcpPath: string;
+  toolMode: "direct" | "search";
+  toolModeVersion: number;
   publishMode: "auto" | "manual";
   publishedCatalogId: number;
   latestCatalogId: number;

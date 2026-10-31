@@ -329,13 +329,12 @@ async function submit() {
         title="入口配置读取失败"
         :description="loadError"
       />
-      <UTabs
+      <ContentTabs
+        content-class="pt-4"
         v-model="tab"
         :items="tabs"
-        size="sm"
         :unmount-on-hide="false"
         class="w-full"
-        :ui="{ content: 'pt-4' }"
       >
         <template #basic>
           <ProForm
@@ -373,7 +372,7 @@ async function submit() {
             :collapsible="false"
           />
         </template>
-      </UTabs>
+      </ContentTabs>
       <UAlert
         v-if="error"
         class="mt-4"

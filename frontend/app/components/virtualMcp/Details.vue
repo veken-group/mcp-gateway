@@ -57,6 +57,7 @@ watch(
 onBeforeUnmount(() => sequence++);
 const items = computed(() => [
   { label: "接入", value: "config", slot: "config" },
+  { label: "搜索配置", value: "search", slot: "search" },
   { label: "调用", value: "calls", slot: "calls" },
   { label: "事件", value: "events", slot: "events" },
   {
@@ -80,19 +81,13 @@ const items = computed(() => [
     }"
     class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
-    <UTabs
+    <ContentTabs
+      nav-class="rounded-md border border-default bg-muted px-4"
+      content-class="monitor-expansion-content"
       v-model="tab"
       :items="items"
       :unmount-on-hide="false"
-      variant="link"
       class="min-w-0"
-      :ui="{
-        root: 'gap-0',
-        list: 'monitor-expansion-tabs mb-0 min-h-11 items-center flex-wrap gap-x-1 gap-y-1 p-1 bg-default',
-        indicator: 'hidden',
-        trigger: 'monitor-expansion-tab px-3 text-sm font-medium',
-        content: 'monitor-expansion-content min-w-0 rounded-none',
-      }"
     >
       <template #list-trailing
         ><div class="ml-auto flex items-center gap-3 pl-3 pr-2">
@@ -117,6 +112,13 @@ const items = computed(() => [
           :revision="revision"
           :toolbar-target="`#${toolbarId}`"
           :active="visible && tab === 'tools'"
+      /></template>
+      <template #search
+        ><SearchSummary
+          v-if="visited.has('search')"
+          :scope="`virtual:${virtualMcp.id}`"
+          :active="visible && tab === 'search'"
+          :revision="revision"
       /></template>
       <template #config>
         <MonitorPanel
@@ -144,6 +146,6 @@ const items = computed(() => [
           </div>
         </MonitorPanel>
       </template>
-    </UTabs>
+    </ContentTabs>
   </div>
 </template>

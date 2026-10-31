@@ -641,36 +641,12 @@
   padding-top: 0;
 }
 
-/* One outer frame groups tabs; selection uses color without another outline. */
-.monitor-expansion-tabs {
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-  background: var(--ui-bg-muted);
-}
-.monitor-expansion-tab {
-  min-height: 36px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius);
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
-}
-.monitor-expansion-tab[data-state="inactive"]:hover {
-  background: color-mix(in srgb, var(--ui-bg) 60%, transparent);
-}
-.monitor-expansion-tab[data-state="active"] {
-  background: color-mix(in srgb, var(--ui-primary) 8%, var(--ui-bg));
-  border-color: transparent;
-}
-
 .monitor-expansion .call-summary {
   padding: 0.75rem 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .tool-stat-card,
-  .tool-card-arrow,
-  .monitor-expansion-tab {
+  .tool-card-arrow {
     transition: none;
   }
 }

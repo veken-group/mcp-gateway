@@ -19,15 +19,13 @@ defineExpose({ argumentsValue });
 <template>
   <section aria-label="工具参数" class="space-y-4">
     <div class="flex items-center justify-between gap-3">
-      <UTabs
+      <ContentTabs
         :model-value="mode"
         :items="[
           { label: '表单', value: 'form', disabled: !fields || busy },
           { label: 'JSON', value: 'json', disabled: busy },
         ]"
         :content="false"
-        size="xs"
-        :ui="{ list: 'p-0.5', trigger: 'px-3' }"
         @update:model-value="changeMode"
       />
       <UTooltip text="恢复默认参数"

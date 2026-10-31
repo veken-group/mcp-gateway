@@ -166,6 +166,15 @@ async function copyEndpoint(row: VirtualMCP) {
     ]"
     :extra-row-actions="[
       {
+        label: '搜索配置',
+        icon: 'i-lucide-search',
+        fn: (row: VirtualMCP) =>
+          navigateTo({
+            path: '/entry-search',
+            query: { scope: `virtual:${row.id}` },
+          }),
+      },
+      {
         label: '复制入口地址',
         icon: 'i-lucide-link',
         asyncFn: withRowErrorToast(copyEndpoint),

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import * as z from "zod";
+import { serverConfigurationTabs } from "~/constants/serverTabs";
 import {
   ServerHeadersInput,
   ProFormSaveModalTemplateConfirmUpdateModal,
 } from "#components";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
+import type { SearchEntry } from "~/types/toolSearch";
 import type { MCPServer } from "~/types/gateway";
 
 const toast = useToast();
-const props = defineProps<{ model: Partial<MCPServer> }>();
+const props = defineProps<{ model: Partial<MCPServer>; initialTab?: string }>();
 const emit = defineEmits<{ close: [boolean] }>();
 const { newValues } = useFormValues(
   toRef(() => props.model),
@@ -16,9 +18,12 @@ const { newValues } = useFormValues(
     id: 0,
     name: "",
     namespace: "",
+    mcpPath: "",
     url: "",
     description: "",
     enabled: true,
+    toolMode: "direct" as "direct" | "search",
+    toolModeVersion: 0,
     healthCheckEnabled: true,
     healthCheckMethod: "auto",
     publishMode: "auto",
@@ -28,19 +33,32 @@ const protection = ref(props.model.protection ?? {});
 const notifications = useTemplateRef("notifications");
 const savedServer = shallowRef<MCPServer>();
 const template = useTemplateRef("template");
+const entryForm = useTemplateRef("entryForm");
+const toolForm = useTemplateRef("toolForm");
+const entryChanged = ref(false);
+const entryBusy = ref(false);
+function applyEntry(value: SearchEntry) {
+  Object.assign(newValues.value, { toolMode: value.mode, toolModeVersion: value.version });
+  Object.assign(initialValues, { toolMode: value.mode, toolModeVersion: value.version });
+  if (savedServer.value) Object.assign(savedServer.value, { toolMode: value.mode, toolModeVersion: value.version });
+}
+function entrySaved(value: SearchEntry) {
+  applyEntry(value);
+  entryChanged.value = true;
+}
+function close() {
+  if (!entryBusy.value) emit("close", entryChanged.value);
+}
 const connectionForm = useTemplateRef("connectionForm");
 const healthForm = useTemplateRef("healthForm");
 const headersText = ref("");
 const clearHeaders = ref(false);
 const testing = ref(false);
-const tab = ref("basic");
-const tabs = [
-  { label: "基本", value: "basic", icon: "i-lucide-info" },
-  { label: "连接", value: "connection", icon: "i-lucide-plug" },
-  { label: "健康/发布", value: "health", icon: "i-lucide-heart-pulse" },
-  { label: "保护", value: "protection", icon: "i-lucide-shield" },
-  { label: "通知", value: "notifications", icon: "i-lucide-bell" },
-];
+const initialTabs: Record<string, string> = { connection: 'basic', protection: 'health' };
+const tab = ref(initialTabs[props.initialTab || ''] || props.initialTab || "basic");
+const activePath = computed(() => savedServer.value?.mcpPath || props.model.mcpPath || `/mcp/${newValues.value.namespace}`);
+const pathChanged = computed(() => ((newValues.value.mcpPath || "").trim() || `/mcp/${newValues.value.namespace}`) !== activePath.value);
+const tabs = serverConfigurationTabs;
 const testSucceeded = ref(false);
 const testDetails = ref("");
 const { start: resetTestSuccess, stop: stopTestReset } = useTimeoutFn(
@@ -90,7 +108,7 @@ const fields = computed<VFormFieldProps[]>(() => [
   {
     name: "enabled",
     label: "启用服务",
-    type: "button-switch",
+    type: "switch",
     colSpan: "12",
     zodType: z.boolean(),
   },
@@ -100,22 +118,45 @@ const fields = computed<VFormFieldProps[]>(() => [
     type: "input",
     colSpan: "24",
     disabled: !!props.model.id,
-    help: "用于区分同名工具，例如 demo__echo。小写字母开头，可含数字和短横线，创建后不可修改。",
+    help: "用于区分同名工具，例如 demo__echo；也用于生成默认接入路径 /mcp/demo。创建后工具命名空间不可修改，入口路径可单独设置。",
     zodType: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "请输入有效的命名空间"),
   },
   {
+    name: "mcpPath",
+    label: "入口路径",
+    type: "input",
+    colSpan: "24",
+    placeholder: `/mcp/${newValues.value.namespace || 'my-server'}`,
+    required: false,
+    zodType: z.string().trim().refine((value) => value === '' || /^\/mcp\/[a-z][a-z0-9-]{0,47}$/.test(value), "请填写 /mcp/标识，标识使用小写字母、数字或短横线"),
+    help: "留空使用 /mcp/命名空间，也可自定义为 /mcp/my-server。不能与其他 Server 或虚拟 MCP 重名；修改后保存 Server 生效，不改变工具命名空间。",
+  },
+  {
+    name: "toolMode",
+    label: "工具提供方式",
+    type: "select",
+    colSpan: "12",
+    zodType: z.enum(["direct", "search"]),
+    items: [
+      { label: "直接提供", value: "direct" },
+      { label: "按需搜索", value: "search" },
+    ],
+    help: "仅作用于本 Server 的独立入口，不继承统一 /mcp 的设置。直接提供返回全部工具定义；按需搜索通过搜索、查看定义和执行三个固定工具调用。",
+  },
+  {
     name: "url",
-    label: "MCP 地址",
+    label: "上游 MCP 地址",
     type: "input",
     colSpan: "24",
     placeholder: "https://ui.nuxt.com/mcp",
+    help: "网关连接远程 MCP Server 的地址，用于同步工具和转发调用。客户端应使用“客户端接入”中的网关地址。",
     zodType: z
-      .url({ error: "请填写有效的 MCP 地址" })
+      .url({ error: "请填写有效的上游 MCP 地址" })
       .refine((v) => /^https?:\/\//.test(v), "仅支持 HTTP(S) 地址"),
   },
   {
     name: "upstreamHeaders",
-    label: "上游请求头",
+    label: "上游认证请求头",
     type: "custom",
     colSpan: "24",
     required: false,
@@ -136,7 +177,7 @@ const fields = computed<VFormFieldProps[]>(() => [
   {
     name: "healthCheckEnabled",
     label: "启用健康监测",
-    type: "button-switch",
+    type: "switch",
     colSpan: "12",
     zodType: z.boolean(),
     help: "默认每 3 小时检查，不执行业务工具。",
@@ -145,7 +186,6 @@ const fields = computed<VFormFieldProps[]>(() => [
     name: "description",
     label: "描述",
     type: "textarea",
-    hidden: true,
     required: false,
     zodType: z.string().optional(),
   },
@@ -164,26 +204,30 @@ const fields = computed<VFormFieldProps[]>(() => [
 ]);
 const basicFields = computed(() =>
   fields.value.filter((f) =>
-    ["name", "enabled", "namespace"].includes(f.name ?? ""),
+    ["name", "enabled", "namespace", "description"].includes(f.name ?? ""),
   ),
+);
+const entryFields = computed(() => fields.value.filter((field) => field.name === "mcpPath"));
+const toolFields = computed(() =>
+  [...(!newValues.value.id ? ["toolMode"] : []), "publishMode"].flatMap((name) => fields.value.filter((field) => field.name === name)),
 );
 const connectionFields = computed(() =>
   fields.value.filter((f) => ["url", "upstreamHeaders"].includes(f.name ?? "")),
 );
 const healthFields = computed(() =>
-  fields.value.filter((f) =>
-    ["healthCheckEnabled", "healthCheckMethod", "publishMode"].includes(
-      f.name ?? "",
-    ),
+  ["healthCheckEnabled", "healthCheckMethod"].flatMap((name) =>
+    fields.value.filter((field) => field.name === name),
   ),
 );
 async function validateForms(onlyConnection = false) {
   for (const group of [
     { tab: "basic", fields: basicFields.value, form: template },
-    { tab: "connection", fields: connectionFields.value, form: connectionForm },
+    { tab: "basic", fields: connectionFields.value, form: connectionForm },
+    { tab: "entry", fields: toolFields.value, form: toolForm },
+    { tab: "access", fields: entryFields.value, form: entryForm },
     { tab: "health", fields: healthFields.value, form: healthForm },
   ]) {
-    if (onlyConnection && group.tab !== "connection") continue;
+    if (onlyConnection && group.form !== connectionForm) continue;
     const shape: Record<string, z.ZodType> = {};
     for (const field of group.fields)
       if (field.name && !field.disabled && field.zodType)
@@ -204,7 +248,7 @@ async function validateForms(onlyConnection = false) {
   try {
     payload();
   } catch (e) {
-    tab.value = "connection";
+    tab.value = "basic";
     throw e;
   }
 }
@@ -214,9 +258,12 @@ function payload() {
     id: value.id || 0,
     name: value.name,
     namespace: value.namespace,
+    mcpPath: value.mcpPath,
     url: value.url,
     description: value.description || "",
     enabled: value.enabled,
+    toolMode: value.toolMode,
+    toolModeVersion: savedServer.value?.toolModeVersion ?? value.toolModeVersion,
     healthCheckEnabled: value.healthCheckEnabled,
     healthCheckMethod: value.healthCheckMethod,
     protection: protection.value,
@@ -338,7 +385,7 @@ async function submit() {
     }
     const server = data.value.data;
     savedServer.value = server;
-    Object.assign(newValues.value, { id: server.id, version: server.version });
+    Object.assign(newValues.value, { id: server.id, version: server.version, toolModeVersion: server.toolModeVersion, mcpPath: server.mcpPath });
     try {
       await notifications.value?.save(`server:${server.id}`);
     } catch (e) {
@@ -370,12 +417,12 @@ async function submit() {
 <template>
   <USlideover
     side="right"
-    :title="`${action}MCP Server`"
+    :title="`${action} MCP Server`"
     description="注册远程 Streamable HTTP 服务，保存后自动同步工具。上游协议版本自动协商。"
-    :close="{ onClick: () => emit('close', false) }"
+    :close="{ onClick: close, disabled: entryBusy }"
     :dismissible="false"
     :ui="{
-      content: 'w-full sm:max-w-xl divide-y-0',
+      content: 'w-full sm:max-w-4xl divide-y-0',
       header: 'shrink-0 border-b border-default',
       body: 'min-h-0 flex flex-1 flex-col overflow-hidden p-0 sm:p-0',
       footer: 'w-full shrink-0 border-t border-default',
@@ -383,9 +430,11 @@ async function submit() {
   >
     <template #body>
       <DashboardSectionNav v-model="tab" :items="tabs" compact />
-      <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <section v-show="tab === 'basic'">
-          <ProForm
+      <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 [scrollbar-gutter:stable]">
+        <div class="mx-auto w-full max-w-2xl">
+        <section v-show="tab === 'basic'" class="space-y-8">
+          <SettingsSection title="基本信息" description="设置服务身份、启用状态和说明。">
+          <SettingsForm
             ref="template"
             :model-value="newValues"
             :fields="basicFields"
@@ -395,17 +444,9 @@ async function submit() {
             "
             @trigger-submit="save"
           />
-          <UFormField label="描述" name="description" class="mt-4">
-            <UTextarea
-              v-model="newValues.description"
-              :rows="2"
-              class="w-full"
-              :disabled="submitting"
-            />
-          </UFormField>
-        </section>
-        <section v-show="tab === 'connection'">
-          <ProForm
+          </SettingsSection>
+          <SettingsSection title="上游连接" description="设置网关访问远程 MCP Server 的地址和认证信息。">
+          <SettingsForm
             ref="connectionForm"
             :model-value="newValues"
             :fields="connectionFields"
@@ -433,9 +474,39 @@ async function submit() {
               testDetails
             }}</span>
           </div>
+          </SettingsSection>
         </section>
-        <section v-show="tab === 'health'">
-          <ProForm
+        <section v-show="tab === 'entry'" class="space-y-6">
+          <SearchEntry v-if="newValues.id" :scope="`server:${newValues.id}`" embedded
+            @loaded="applyEntry" @saved="entrySaved" @pending="entryBusy = $event">
+            <template #before-mode>
+              <SettingsSection title="工具发布" description="选择同步后的目录发布策略，点击“更新”保存。">
+              <SettingsForm ref="toolForm" :model-value="newValues" :fields="toolFields" :loading="submitting"
+                @update:model-value="(value: Partial<MCPServer>) => Object.assign(newValues, value)" @trigger-submit="save" />
+              </SettingsSection>
+            </template>
+          </SearchEntry>
+          <SettingsSection v-else title="工具提供与发布" description="设置当前 Server 的工具提供方式与目录发布策略。">
+            <SettingsForm ref="toolForm" :model-value="newValues" :fields="toolFields" :loading="submitting"
+              @update:model-value="(value: Partial<MCPServer>) => Object.assign(newValues, value)" @trigger-submit="save" />
+            <p class="text-sm text-muted">创建后同步工具；按需搜索的索引、说明生成和检索测试可在保存后配置。</p>
+          </SettingsSection>
+        </section>
+        <section v-show="tab === 'access'" class="space-y-8">
+          <SettingsSection title="接入路径" description="设置客户端通过网关访问当前 Server 的独立路径。">
+          <SettingsForm ref="entryForm" :model-value="newValues" :fields="entryFields" :loading="submitting"
+            @update:model-value="(value: Partial<MCPServer>) => Object.assign(newValues, value)" @trigger-submit="save" />
+          </SettingsSection>
+          <SettingsSection v-if="newValues.id" title="当前客户端接入地址" description="由网关地址和已保存路径生成，供客户端复制使用；修改路径后点击“更新”生效。">
+            <template #title><span class="inline-flex items-center gap-2">当前客户端接入地址 <UBadge label="只读" color="neutral" variant="soft" size="sm" /></span></template>
+            <p v-if="pathChanged" class="text-sm text-warning">入口路径尚未保存，下方仍显示当前生效地址。</p>
+            <McpConnectCard :path="activePath" bare />
+          </SettingsSection>
+          <p v-else class="text-sm text-muted">创建后会在这里展示可复制的客户端接入地址和配置示例。</p>
+        </section>
+        <section v-show="tab === 'health'" class="space-y-8">
+          <SettingsSection title="健康监测" description="控制健康检查及检查方式，不执行业务工具。">
+          <SettingsForm
             ref="healthForm"
             :model-value="newValues"
             :fields="healthFields"
@@ -445,6 +516,10 @@ async function submit() {
             "
             @trigger-submit="save"
           />
+          </SettingsSection>
+          <SettingsSection title="调用保护" description="设置并发、排队、超时与限频；留空继承后台默认值。">
+            <CallProtectionFields v-model="protection" :bordered="false" :collapsible="false" settings />
+          </SettingsSection>
         </section>
         <section v-show="tab === 'notifications'">
           <NotificationSettings
@@ -455,13 +530,7 @@ async function submit() {
             :disabled="submitting"
           />
         </section>
-        <section v-show="tab === 'protection'">
-          <CallProtectionFields
-            v-model="protection"
-            :bordered="false"
-            :collapsible="false"
-          />
-        </section>
+        </div>
       </div>
       <UAlert
         v-if="error"
@@ -473,7 +542,7 @@ async function submit() {
       />
     </template>
     <template #footer>
-      <div class="flex w-full items-center justify-end gap-3">
+      <div class="mx-auto flex w-full max-w-2xl items-center justify-end gap-3">
         <div v-if="tab === 'notifications' && notifications?.ready" class="mr-auto flex min-w-0 items-center gap-1.5 text-xs text-muted">
           <template v-if="!notifications.overrideCount">
             <UIcon name="i-lucide-link" class="size-3.5 shrink-0" />
@@ -486,10 +555,11 @@ async function submit() {
         <div class="flex items-center gap-2">
           <UButton
             label="取消"
+            :disabled="entryBusy"
             color="neutral"
             variant="subtle"
             icon="i-lucide-x"
-            @click="emit('close', false)"
+            @click="close"
           />
           <UButton
             :label="action"
@@ -499,7 +569,7 @@ async function submit() {
                 : 'i-lucide-clipboard-plus'
             "
             :loading="submitting"
-            :disabled="testing"
+            :disabled="testing || entryBusy"
             @click="save"
           />
         </div>

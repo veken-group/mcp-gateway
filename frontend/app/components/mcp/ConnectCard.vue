@@ -4,6 +4,8 @@ const props = withDefaults(
     path: string;
     title?: string;
     disabled?: boolean;
+    bare?: boolean;
+    compact?: boolean;
   }>(),
   {
     title: "统一接入地址",
@@ -57,10 +59,10 @@ const discover = computed(() =>
 
 <template>
   <section
-    class="monitor-section-card mcp-connect-card"
+    :class="bare ? 'min-w-0' : 'monitor-section-card mcp-connect-card'"
     aria-label="客户端接入配置"
   >
-    <header class="monitor-section-heading">
+    <header v-if="!bare" class="monitor-section-heading">
       <h4>
         <span class="stat-icon"><UIcon name="i-lucide-plug" /></span>{{ title }}
       </h4>
@@ -71,14 +73,13 @@ const discover = computed(() =>
         size="xs"
       />
     </header>
-    <div class="config-card-body">
+    <div :class="bare ? '' : 'config-card-body'">
       <ProsePre
         :code="endpoint"
         :copy="{ disabled: !endpoint }"
-        :ui="{ root: 'my-0' }"
+        :ui="{ root: 'my-0', copy: 'top-1/2 -translate-y-1/2' }"
         aria-label="MCP 接入地址"
-        ><code>{{ endpoint || "—" }}</code></ProsePre
-      >
+      ><code>{{ endpoint || "—" }}</code></ProsePre>
       <UAlert
         v-if="disabled"
         title="入口已停用，客户端暂不可访问"
@@ -96,7 +97,7 @@ const discover = computed(() =>
         />
       </div>
     </div>
-    <div class="mcp-example-body">
+    <div :class="bare ? (compact ? 'mt-3' : 'mt-4') : 'mcp-example-body'">
       <ProseCodeCollapse
         v-model:open="codeOpen"
         name="代码"
@@ -113,16 +114,16 @@ const discover = computed(() =>
                 : undefined,
         }"
       >
-        <ProseCodeGroup v-model="example">
+        <ProseCodeGroup v-model="example" :ui="{ root: 'my-0' }">
           <McpCodeBlock
-            label="客户端配置"
+            filename="客户端配置"
             icon="i-lucide-braces"
             :code="endpoint ? config : '—'"
             language="json"
             :disabled="!endpoint"
           />
           <McpCodeBlock
-            label="curl"
+            filename="curl"
             icon="i-lucide-terminal"
             :code="endpoint ? discover : '—'"
             language="shell"

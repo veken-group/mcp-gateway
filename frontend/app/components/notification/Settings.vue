@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { createReusableTemplate } from "#imports";
+import { notificationFlags as flags, type NotificationFlag as Flag } from "~/constants/notificationSettings";
 import { useMonitorClient } from "~/composables/monitor/useMonitorClient";
 import type {
   NotificationPolicy,
@@ -165,47 +166,6 @@ async function restoreGlobal() {
   finally { resetting.value = false; }
 }
 const virtual = computed(() => props.scope.startsWith("virtual:"));
-type Flag =
-  | "enabled"
-  | "health"
-  | "sync"
-  | "circuit"
-  | "queue"
-  | "toolChange"
-  | "recovery";
-const flags: { key: Flag; label: string; description: string }[] = [
-  {
-    key: "enabled",
-    label: "邮件通知",
-    description: "控制当前范围内的全部邮件通知",
-  },
-  {
-    key: "health",
-    label: "健康异常",
-    description: "连续探测失败确认不可用后告警",
-  },
-  {
-    key: "sync",
-    label: "同步失败",
-    description: "自动同步本轮重试耗尽，或手动同步失败后告警",
-  },
-  { key: "circuit", label: "熔断开启", description: "上游调用熔断开启时告警" },
-  {
-    key: "queue",
-    label: "持续排队",
-    description: "持续存在等待请求达到阈值后告警",
-  },
-  {
-    key: "toolChange",
-    label: "工具新版本",
-    description: "目录变化时通知，注明已自动生效或待手动同步；首次基线不通知",
-  },
-  {
-    key: "recovery",
-    label: "恢复通知",
-    description: "仅对已成功发送告警的问题发送恢复邮件",
-  },
-];
 const visibleFlags = computed(() =>
   flags.filter(
     (f) => !virtual.value || ["enabled", "queue", "recovery"].includes(f.key),
@@ -405,7 +365,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <DefineFlags v-slot="{ section }">
-    <NotificationSettingsRow v-for="flag in section.fields" :key="flag.key"
+    <SettingsRow v-for="flag in section.fields" :key="flag.key"
       :name="flag.key" :label="flag.label" :description="flag.description" :error="fieldError(flag.key)">
       <template #label-suffix>
         <NotificationOverrideControl v-if="differsFromGlobal(flag.key)" :label="flag.label"
@@ -430,13 +390,13 @@ onBeforeUnmount(() => {
               @update:model-value="(v) => setFlag(flag.key, v)"
             />
           </div>
-    </NotificationSettingsRow>
+    </SettingsRow>
   </DefineFlags>
   <DefineRecipients>
     <div>
-      <NotificationSettingsCard>
+      <SettingsCard>
         <ReuseFlags :section="sections[0]!" />
-        <NotificationSettingsRow stacked name="recipients"
+        <SettingsRow stacked name="recipients"
           label="邮件地址"
           description="每项一个邮箱，可添加多个收件人。"
           :error="fieldError('recipients')"
@@ -470,14 +430,14 @@ onBeforeUnmount(() => {
               </UFieldGroup>
             </div>
           </div>
-        </NotificationSettingsRow>
-      </NotificationSettingsCard>
+        </SettingsRow>
+      </SettingsCard>
     </div>
   </DefineRecipients>
   <DefineStrategy>
     <div>
-      <NotificationSettingsCard>
-        <NotificationSettingsRow v-for="field in durations" :key="field.key" :name="field.key" :responsive="!embedded"
+      <SettingsCard>
+        <SettingsRow v-for="field in durations" :key="field.key" :name="field.key" :responsive="!embedded"
           :label="field.label.replace('（秒）', '')"
           :description="field.key === 'recoverySeconds' ? '排队清空、熔断关闭后的稳定时长' : field.note"
           :error="fieldError(field.key)">
@@ -517,9 +477,9 @@ onBeforeUnmount(() => {
               </UFieldGroup>
             </div>
           </div>
-        </NotificationSettingsRow>
+        </SettingsRow>
         <ReuseFlags :section="recoverySection" />
-      </NotificationSettingsCard>
+      </SettingsCard>
     </div>
   </DefineStrategy>
   <div class="flex flex-col gap-6">
@@ -564,26 +524,26 @@ onBeforeUnmount(() => {
         description="上游健康、同步、熔断和工具版本通知，请在对应 Server 配置。"
       />
       <template v-if="embedded">
-        <NotificationSettingsSection v-for="item in accordionItems" :key="item.value"
+        <SettingsSection v-for="item in accordionItems" :key="item.value"
           :title="item.label" :description="item.description">
           <ReuseRecipients v-if="item.value === 'channel'" />
-          <NotificationSettingsCard v-else-if="item.value === 'events'">
+          <SettingsCard v-else-if="item.value === 'events'">
             <ReuseFlags :section="sections[1]!" />
-          </NotificationSettingsCard>
+          </SettingsCard>
           <ReuseStrategy v-else />
-        </NotificationSettingsSection>
+        </SettingsSection>
       </template>
       <template v-else>
-        <NotificationSettingsSection v-for="section in sections" :key="section.title"
+        <SettingsSection v-for="section in sections" :key="section.title"
           :title="section.title" :description="section.description">
           <ReuseRecipients v-if="section.fields.some((field) => field.key === 'enabled')" />
-          <NotificationSettingsCard v-else>
+          <SettingsCard v-else>
             <ReuseFlags :section="section" />
-          </NotificationSettingsCard>
-        </NotificationSettingsSection>
-        <NotificationSettingsSection title="提醒与恢复策略" description="控制持续排队判定、重复提醒和稳定恢复时间。">
+          </SettingsCard>
+        </SettingsSection>
+        <SettingsSection title="提醒与恢复策略" description="控制持续排队判定、重复提醒和稳定恢复时间。">
           <ReuseStrategy />
-        </NotificationSettingsSection>
+        </SettingsSection>
       </template>
     </template>
   </div>

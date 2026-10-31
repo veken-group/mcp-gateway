@@ -247,6 +247,14 @@ async function toggle(row: MCPServer) {
     ]"
     :extra-row-actions="[
       {
+        label: '搜索配置',
+        icon: 'i-lucide-search',
+        fn: async (row: MCPServer) => {
+          if (await modal.open({ model: row, initialTab: 'entry' }).result)
+            await table?.refresh();
+        },
+      },
+      {
         label: '健康检查',
         icon: 'i-lucide-heart-pulse',
         asyncFn: withRowErrorToast(checkHealth),

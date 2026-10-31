@@ -2,10 +2,10 @@
 defineProps<{ label: string; icon?: string; mono?: boolean }>();
 </script>
 <template>
-  <div class="min-w-0 space-y-2">
-    <dt class="text-xs text-muted">{{ label }}</dt>
+  <div class="flex min-w-0 flex-col gap-1">
+    <dt class="text-xs leading-4 font-normal text-muted">{{ label }}</dt>
     <dd
-      class="min-w-0 break-words leading-6 text-default"
+      class="min-w-0 whitespace-normal break-words text-sm leading-5 font-medium text-highlighted"
       :class="[
         { 'font-mono break-all': mono },
         icon ? 'flex items-start gap-2' : '',

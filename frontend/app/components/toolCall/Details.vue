@@ -49,17 +49,7 @@ const items = [
     <UAlert v-else-if="error" color="error" :description="error"
       ><template #actions><UButton label="重试" @click="load" /></template
     ></UAlert>
-    <UTabs
-      v-else-if="record"
-      :items="items"
-      variant="link"
-      :ui="{
-        root: 'gap-0',
-        list: 'mb-0 min-h-12 px-3 py-2 bg-muted/40',
-        indicator: 'bottom-0',
-        content: 'min-w-0 rounded-none',
-      }"
-    >
+    <ContentTabs v-else-if="record" :items="items">
       <template #summary><ToolCallSummary :record="record" /></template>
       <template #arguments>
         <ToolCallPayload
@@ -77,6 +67,6 @@ const items = [
           :truncated="record.resultTruncated"
         />
       </template>
-    </UTabs>
+    </ContentTabs>
   </div>
 </template>

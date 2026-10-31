@@ -16,13 +16,16 @@ const emit = defineEmits<{ close: [boolean] }>();
       </p>
       <h3 class="mb-2 text-sm font-medium">输入参数</h3>
       <ToolCallJsonCode
-        :value="JSON.stringify(tool.definition.inputSchema, null, 2) || '{}'" />
+        :value="JSON.stringify(tool.definition.inputSchema, null, 2) || '{}'"
+      />
       <template v-if="tool.definition.outputSchema"
         ><h3 class="my-3 text-sm font-medium">结构化输出</h3>
         <ToolCallJsonCode
           :value="JSON.stringify(tool.definition.outputSchema, null, 2)"
-        /> </template
-    ></template>
+        />
+      </template>
+      <SearchToolProfile :tool-id="tool.id" />
+    </template>
     <template #footer
       ><UButton color="neutral" variant="subtle" @click="emit('close', false)"
         >关闭</UButton

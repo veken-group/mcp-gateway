@@ -258,17 +258,11 @@ const comparisonNote = computed(() => {
         <USkeleton class="h-72" />
       </div>
       <template v-if="data">
-        <UTabs
+        <ContentTabs
           v-model="tab"
           :items="items"
-          variant="link"
           class="min-w-0"
           :class="{ 'pointer-events-none opacity-60': loading }"
-          :ui="{
-            root: 'gap-0',
-            list: 'w-full border-default px-2',
-            content: 'min-w-0',
-          }"
         >
           <template #calls
             ><AnalysisCalls
@@ -290,7 +284,7 @@ const comparisonNote = computed(() => {
           <template #sync
             ><AnalysisSync :period="data.current" :previous="data.previous"
           /></template>
-        </UTabs>
+        </ContentTabs>
       </template>
     </div>
   </GatewayPage>

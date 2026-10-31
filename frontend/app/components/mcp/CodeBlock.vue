@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { highlightCode } from "~/utils/highlightJson";
-// ProseCodeGroup needs ProsePre as the root to position its native copy button in the tab bar.
+// Keep the native code copy button available in both standalone and tabbed previews.
 const props = defineProps<{
   code: string;
   language: "json" | "shell" | "text";
