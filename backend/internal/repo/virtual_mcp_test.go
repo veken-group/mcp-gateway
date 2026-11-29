@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ronannnn/infra/model/request/query"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 )
@@ -93,15 +93,15 @@ func TestVirtualMCPResolutionAndCounts(t *testing.T) {
 		}
 	}
 
-	var page = query.Query{Pagination: query.Pagination{PageNum: 1, PageSize: 20}}
-	rows, err := r.VirtualMCPPage(context.Background(), page, CatalogList)
+	page := query.Request{Page: query.Page{Mode: "offset", Number: 1, Size: 20}}
+	rows, err := r.VirtualMCPQuery(context.Background(), page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows.List) != 1 {
-		t.Fatalf("rows = %d", len(rows.List))
+	if len(rows.Items) != 1 {
+		t.Fatalf("rows = %d", len(rows.Items))
 	}
-	row := rows.List[0]
+	row := rows.Items[0]
 	if row.SourceCount != 3 || row.ConfiguredToolCount != 6 || row.EffectiveToolCount != 3 || row.InvalidCount != 1 {
 		t.Fatalf("counts = %+v", row)
 	}
@@ -120,15 +120,15 @@ func TestVirtualMCPResolutionAndCounts(t *testing.T) {
 		t.Fatalf("selected source = %+v", detail.Sources[1])
 	}
 
-	toolPage, err := r.VirtualMCPToolPage(context.Background(), value.Id, query.Query{Pagination: query.Pagination{PageNum: 1, PageSize: 20}}, CatalogList)
+	toolPage, err := r.VirtualMCPToolQuery(context.Background(), value.Id, query.Request{Page: query.Page{Mode: "offset", Number: 1, Size: 20}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(toolPage.List) != 5 {
-		t.Fatalf("tool rows = %d", len(toolPage.List))
+	if len(toolPage.Items) != 5 {
+		t.Fatalf("tool rows = %d", len(toolPage.Items))
 	}
 	reasons := map[string]string{}
-	for _, tool := range toolPage.List {
+	for _, tool := range toolPage.Items {
 		reasons[tool.GatewayName] = tool.Reason
 	}
 	if reasons["a__hidden"] != "工具已停用" || reasons["c__c_tool"] != "来源 Server 已停用" || reasons["a__echo"] != "" {

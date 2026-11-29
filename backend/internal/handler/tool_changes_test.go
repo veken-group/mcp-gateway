@@ -78,7 +78,7 @@ func TestToolChangesSyncPreviewPublishHTTP(t *testing.T) {
 	if !detail.Data.CanPublish || len(detail.Data.Changes) != 3 || len(detail.Data.PublishChanges) != 3 {
 		t.Fatalf("bad preview: %+v", detail.Data)
 	}
-	list := postJSON(t, gateway.URL+"/api/v1/tool-changes/countlist", map[string]any{"pagination": map[string]any{"pageNum": 1, "pageSize": 10}})
+	list := postJSON(t, gateway.URL+"/api/v1/tool-changes/query", map[string]any{"page": map[string]any{"mode": "offset", "number": 1, "size": 10}, "includeTotal": true})
 	payload, _ := io.ReadAll(list.Body)
 	list.Body.Close()
 	if list.StatusCode != 200 || strings.Contains(string(payload), "inputSchema") {

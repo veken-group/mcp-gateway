@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ronannnn/infra/msg"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 )
 
@@ -19,10 +20,10 @@ func (h *Gateway) Analysis(w http.ResponseWriter, r *http.Request) {
 	result, err := h.Service.Analysis(ctx, q)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			Write(w, 503, map[string]any{"message": "统计耗时较长，请缩短时间范围或筛选 Server 后重试"})
+			WriteError(w, r, http.StatusServiceUnavailable, msg.DeadlineExceeded, "analysis.timeout", "统计耗时较长，请缩短时间范围或筛选 Server 后重试")
 			return
 		}
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -33,7 +34,7 @@ func (h *Gateway) AnalysisOptions(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := h.Service.Repo.AnalysisOptions(ctx)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

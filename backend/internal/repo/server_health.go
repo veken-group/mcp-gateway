@@ -5,8 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/ronannnn/infra/model/response"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 )
@@ -77,10 +76,16 @@ func ResetServerHealth(tx *gorm.DB, server *model.Server, eventType string) erro
 	return tx.Create(&model.ServerHealthEvent{ServerId: server.Id, ServerName: *server.Name, Namespace: *server.Namespace, HealthGeneration: server.HealthGeneration, EventType: eventType, Source: "config", FromStatus: old.Status, ToStatus: "unknown", OccurredAt: time.Now().UTC()}).Error
 }
 
-func (r *Gateway) HealthEventPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ServerHealthEvent], error) {
-	return catalogPage[model.ServerHealthEvent](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&model.ServerHealthEvent{}).Select("id,server_id,server_name,namespace,check_outcome,event_type,source,from_status,to_status,occurred_at,duration_ms,error_category,error_message,unhealthy_since,outage_duration_ms")
-	})
+func (r *Gateway) healthEventSource(tx *gorm.DB) *gorm.DB {
+	return tx.Model(&model.ServerHealthEvent{}).Select("id,server_id,server_name,namespace,check_outcome,event_type,source,from_status,to_status,occurred_at,duration_ms,error_category,error_message,unhealthy_since,outage_duration_ms")
+}
+
+func (r *Gateway) HealthEventQuery(ctx context.Context, req query.Request) (*CatalogResult[model.ServerHealthEvent], error) {
+	return catalogQuery[model.ServerHealthEvent](ctx, r.DB, healthEventSchema, req, r.healthEventSource)
+}
+
+func (r *Gateway) HealthEventExport(ctx context.Context, req query.Request, emit func(model.ServerHealthEvent) error) (int64, error) {
+	return catalogExport[model.ServerHealthEvent](ctx, r.DB, healthEventSchema, req, r.healthEventSource, nil, emit)
 }
 
 // Identical display priorities are used by the detail API and SQL-filtered lists.

@@ -4,22 +4,21 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	infraRepo "github.com/ronannnn/infra/repo"
+	"time"
+
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
-	"time"
 )
 
 type Gateway struct {
 	DB          *gorm.DB
 	HealthCfg   *infra.HealthCheckCfg
 	HealthRunId string
-	Servers     infraRepo.DefaultCrudRepo[model.Server]
 }
 
 func NewGateway(database *gorm.DB, healthCfg *infra.HealthCheckCfg) *Gateway {
-	return &Gateway{DB: database, HealthCfg: healthCfg, HealthRunId: rand.Text(), Servers: infraRepo.NewDefaultCrudRepo[model.Server](infraRepo.RepoParams{})}
+	return &Gateway{DB: database, HealthCfg: healthCfg, HealthRunId: rand.Text()}
 }
 
 func (r *Gateway) Server(ctx context.Context, id uint) (*model.Server, error) {

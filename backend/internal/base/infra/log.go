@@ -1,7 +1,7 @@
 package infra
 
 import (
-	"github.com/ronannnn/infra/log"
+	"github.com/ronannnn/infra/components/log"
 	"go.uber.org/zap"
 )
 

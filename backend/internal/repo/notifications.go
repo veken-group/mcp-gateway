@@ -3,8 +3,7 @@ package repo
 import (
 	"context"
 	"errors"
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/ronannnn/infra/model/response"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 )
@@ -58,9 +57,15 @@ func (r *Gateway) NotificationPage(ctx context.Context, q model.NotificationQuer
 	return page, err
 }
 
-func (r *Gateway) NotificationCatalog(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.Notification], error) {
-	return catalogPage[model.Notification](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.Notification{}) }, "dedupeKey", "nextAt")
+func (r *Gateway) NotificationCatalogQuery(ctx context.Context, req query.Request) (*CatalogResult[model.Notification], error) {
+	return catalogQuery[model.Notification](ctx, r.DB, notificationSchema, req, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.Notification{}) })
 }
-func (r *Gateway) AlertCatalog(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.AlertTableRow], error) {
-	return catalogPage[model.AlertTableRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.AlertState{}).Select("*, key AS id") }, "clearSince", "lastQueuedAt", "runID")
+func (r *Gateway) NotificationCatalogExport(ctx context.Context, req query.Request, emit func(model.Notification) error) (int64, error) {
+	return catalogExport[model.Notification](ctx, r.DB, notificationSchema, req, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.Notification{}) }, nil, emit)
+}
+func (r *Gateway) AlertCatalogQuery(ctx context.Context, req query.Request) (*CatalogResult[model.AlertTableRow], error) {
+	return catalogQuery[model.AlertTableRow](ctx, r.DB, alertSchema, req, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.AlertState{}).Select("*, key AS id") })
+}
+func (r *Gateway) AlertCatalogExport(ctx context.Context, req query.Request, emit func(model.AlertTableRow) error) (int64, error) {
+	return catalogExport[model.AlertTableRow](ctx, r.DB, alertSchema, req, func(tx *gorm.DB) *gorm.DB { return tx.Model(&model.AlertState{}).Select("*, key AS id") }, nil, emit)
 }

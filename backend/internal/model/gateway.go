@@ -3,11 +3,11 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	infraModel "github.com/ronannnn/infra/model"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ronannnn/infra/data/entity"
 )
 
 const ProtocolVersion = "2026-07-28"
@@ -40,7 +40,7 @@ type Server struct {
 	PendingCatalogId   uint    `json:"pendingCatalogId"`
 
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
-	infraModel.Base
+	entity.Base
 	Name                *string    `json:"name"`
 	Namespace           *string    `json:"namespace" gorm:"uniqueIndex;not null"`
 	URL                 *string    `json:"url"`
@@ -71,17 +71,9 @@ func (m Server) EntryPath() string {
 	}
 	return ""
 }
-func (m Server) WithOprFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetOprFromReq(r)
-	return m
-}
-func (m Server) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetUpdaterFromReq(r)
-	return m
-}
 
 type Tool struct {
-	infraModel.Base
+	entity.Base
 	ServerId    uint   `json:"serverId" gorm:"uniqueIndex:server_tool"`
 	Name        string `json:"name" gorm:"uniqueIndex:server_tool"`
 	GatewayName string `json:"gatewayName" gorm:"uniqueIndex"`
@@ -90,14 +82,6 @@ type Tool struct {
 }
 
 func (Tool) TableName() string { return "mcp_tools" }
-func (m Tool) WithOprFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetOprFromReq(r)
-	return m
-}
-func (m Tool) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetUpdaterFromReq(r)
-	return m
-}
 
 // Headers is optional on update: omitted keeps credentials, {} clears them.
 type ServerInput struct {

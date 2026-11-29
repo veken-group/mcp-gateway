@@ -80,8 +80,8 @@ func TestNotificationNativeTableQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"records", "alerts"} {
-		body := `{"pagination":{"pageNum":1,"pageSize":20},"whereQuery":{"items":[{"field":"scope","opr":"eq","value":"server:1"}]},"orderQuery":[{"field":"name","order":"asc"}]}`
-		response, err := http.Post(server.URL+"/api/v1/notifications/"+path+"/countlist", "application/json", strings.NewReader(body))
+		body := `{"filter":{"field":"scope","op":"eq","value":"server:1"},"sort":[{"field":"name","direction":"asc"}],"page":{"mode":"offset","number":1,"size":20},"includeTotal":true}`
+		response, err := http.Post(server.URL+"/api/v1/notifications/"+path+"/query", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}

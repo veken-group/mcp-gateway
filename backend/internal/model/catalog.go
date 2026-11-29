@@ -2,8 +2,9 @@ package model
 
 import (
 	"encoding/json"
-	infraModel "github.com/ronannnn/infra/model"
 	"time"
+
+	"github.com/ronannnn/infra/data/entity"
 )
 
 // Catalog views expose queryable, credential-free rows to the native admin table.
@@ -17,7 +18,7 @@ type ServerRow struct {
 	PendingCatalogId   uint   `json:"pendingCatalogId"`
 
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
-	infraModel.BaseModel
+	entity.BaseModel
 	Name                string     `json:"name"`
 	Namespace           string     `json:"namespace"`
 	URL                 string     `json:"url"`
@@ -39,7 +40,7 @@ type ServerRow struct {
 func (ServerRow) TableName() string { return "server_catalog" }
 
 type ToolRow struct {
-	infraModel.BaseModel
+	entity.BaseModel
 	ServerId    uint            `json:"serverId"`
 	ServerName  string          `json:"serverName"`
 	Name        string          `json:"name"`

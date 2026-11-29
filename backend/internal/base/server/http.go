@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/ronannnn/infra/cfg"
-	infraHandler "github.com/ronannnn/infra/handler"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
@@ -25,7 +23,8 @@ import (
 )
 
 type HttpServer struct {
-	infraHandler.BaseHttpServer
+	Sys         *infra.SysCfg
+	Log         *zap.SugaredLogger
 	apiV1Router *router.ApiV1Router
 	toolSync    *service.ToolSyncScheduler
 	mailer      *service.NotificationWorker
@@ -33,10 +32,8 @@ type HttpServer struct {
 	calls       *observation.Recorder
 }
 
-func NewHttpServer(sysCfg *cfg.Sys, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder, mailer *service.NotificationWorker) *HttpServer {
-	hs := &HttpServer{BaseHttpServer: infraHandler.BaseHttpServer{Sys: sysCfg, Log: log}, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls, mailer: mailer}
-	hs.HttpServerRunner.HttpServerBaseRunner = hs
-	return hs
+func NewHttpServer(sysCfg *infra.SysCfg, log *zap.SugaredLogger, apiV1Router *router.ApiV1Router, toolSync *service.ToolSyncScheduler, health *service.Health, calls *observation.Recorder, mailer *service.NotificationWorker) *HttpServer {
+	return &HttpServer{Sys: sysCfg, Log: log, apiV1Router: apiV1Router, toolSync: toolSync, health: health, calls: calls, mailer: mailer}
 }
 
 func (hs *HttpServer) RegisterRoutes() *chi.Mux { return hs.apiV1Router.RegisterRoutes() }
@@ -57,7 +54,7 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 	defer listener.Close()
 	routes := hs.RegisterRoutes()
 	if hs.Sys.PrintRoutes {
-		hs.LogRegisteredRoutes(routes, hs.Log)
+		logRegisteredRoutes(routes, hs.Log)
 	}
 	server := &http.Server{Handler: routes, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
 	// Stop and join background work before Wire closes the database and logger.
@@ -93,4 +90,11 @@ func (hs *HttpServer) Serve(ctx context.Context, listener net.Listener, startTim
 		}
 		return nil
 	}
+}
+
+func logRegisteredRoutes(routes chi.Router, log *zap.SugaredLogger) {
+	_ = chi.Walk(routes, func(method string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		log.Infow("registered route", "method", method, "route", route)
+		return nil
+	})
 }

@@ -7,9 +7,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/ronannnn/infra/model/request/query"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
-	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"github.com/veken/veken-mcp-gateway/internal/service"
 )
 
@@ -78,8 +77,8 @@ func TestServerReadableAndCustomMCPPaths(t *testing.T) {
 			t.Fatal("search route leaked full tools")
 		}
 	}
-	page, err := g.Repo.ServerPage(ctx, query.Query{}, repo.CatalogList)
-	if err != nil || len(page.List) != 1 || page.List[0].MCPPath != custom || page.List[0].ToolMode != "search" || page.List[0].ToolModeVersion != entry.Version {
+	page, err := g.Repo.ServerQuery(ctx, query.Request{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].MCPPath != custom || page.Items[0].ToolMode != "search" || page.Items[0].ToolModeVersion != entry.Version {
 		t.Fatalf("catalog omitted entry state: %+v %v", page, err)
 	}
 	virtual := connectVirtual(t, gateway.URL+"/mcp/fake-2")

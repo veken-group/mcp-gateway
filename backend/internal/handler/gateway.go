@@ -9,9 +9,11 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/ronannnn/infra/data/query"
+	"github.com/ronannnn/infra/msg"
 	"github.com/veken/veken-mcp-gateway/internal/model"
-	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"github.com/veken/veken-mcp-gateway/internal/service"
 	"go.uber.org/zap"
 )
@@ -42,48 +44,87 @@ func Write(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(data)
 }
-func (h *Gateway) fail(w http.ResponseWriter, err error) {
+
+func WriteError(w http.ResponseWriter, r *http.Request, status int, kind msg.Kind, reason, message string, fields ...msg.FieldIssue) {
+	errBody := map[string]any{
+		"kind":    string(kind),
+		"reason":  reason,
+		"message": message,
+	}
+	if len(fields) > 0 {
+		errBody["fields"] = fields
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success":   false,
+		"showType":  0,
+		"requestId": middleware.GetReqID(r.Context()),
+		"error":     errBody,
+	})
+}
+
+func (h *Gateway) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
+	kind := msg.Internal
+	reason := "server.internal"
 	message := "操作失败，请稍后重试"
+	var fields []msg.FieldIssue
 	var ve service.ValidationError
 	var ce service.ConflictError
-	var qe repo.QueryError
+	var qErr *query.Error
 	switch {
-	case errors.Is(err, service.ErrNotFound):
-		status = 404
-		message = err.Error()
-	case errors.Is(err, service.ErrVirtualMCPNotFound):
-		status = 404
+	case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrVirtualMCPNotFound):
+		status = http.StatusNotFound
+		kind = msg.NotFound
+		reason = "resource.not_found"
 		message = err.Error()
 	case errors.Is(err, service.ErrConflict):
-		status = 409
-		message = err.Error()
-	case errors.Is(err, service.ErrVirtualMCPDisabled), errors.Is(err, service.ErrUnifiedMCPDisabled):
-		status = 403
+		status = http.StatusConflict
+		kind = msg.Conflict
+		reason = "resource.version_conflict"
 		message = err.Error()
 	case errors.As(err, &ce):
-		status = 409
+		status = http.StatusConflict
+		kind = msg.Conflict
+		reason = "resource.conflict"
+		message = err.Error()
+	case errors.Is(err, service.ErrVirtualMCPDisabled), errors.Is(err, service.ErrUnifiedMCPDisabled):
+		status = http.StatusForbidden
+		kind = msg.PermissionDenied
+		reason = "permission.denied"
 		message = err.Error()
 	case errors.As(err, &ve):
-		status = 400
+		status = http.StatusBadRequest
+		kind = msg.InvalidArgument
+		reason = "request.invalid"
 		message = err.Error()
-	case errors.As(err, &qe):
-		status = 400
-		message = err.Error()
+	case errors.As(err, &qErr):
+		status = http.StatusBadRequest
+		kind = msg.InvalidArgument
+		reason = "query." + qErr.Code
+		message = qErr.Message
+		if qErr.Code == "forbidden" {
+			status = http.StatusForbidden
+			kind = msg.PermissionDenied
+		} else if qErr.Code == "budget" {
+			kind = msg.ResourceExhausted
+		}
+		fields = []msg.FieldIssue{{Field: qErr.Path, Rule: qErr.Code, Message: qErr.Message, Expected: qErr.Message}}
 	default:
 		h.Log.Errorw("management request failed", "error", err)
 	}
-	Write(w, status, map[string]any{"code": status, "message": message})
+	WriteError(w, r, status, kind, reason, message, fields...)
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
-		Write(w, 400, map[string]any{"message": "请求格式有误，请检查填写内容"})
+		WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.invalid_json", "请求格式有误，请检查填写内容")
 		return false
 	}
 	if d.Decode(new(any)) != io.EOF {
-		Write(w, 400, map[string]any{"message": "请求只能包含一个 JSON 对象"})
+		WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.trailing_json", "请求只能包含一个 JSON 对象")
 		return false
 	}
 	return true
@@ -91,7 +132,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func id(w http.ResponseWriter, r *http.Request) (uint, bool) {
 	v, e := strconv.ParseUint(chi.URLParam(r, "id"), 10, 32)
 	if e != nil || v == 0 {
-		Write(w, 400, map[string]any{"message": "记录 ID 无效"})
+		WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.invalid_id", "记录 ID 无效")
 		return 0, false
 	}
 	return uint(v), true
@@ -102,7 +143,7 @@ func (h *Gateway) CallProtectionDefaults(w http.ResponseWriter, r *http.Request)
 func (h *Gateway) ListServers(w http.ResponseWriter, r *http.Request) {
 	v, err := h.Service.Repo.ListServers(r.Context())
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": v})
@@ -116,7 +157,7 @@ func (h *Gateway) Save(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut {
 		serverID = in.Id
 		if serverID == 0 && chi.URLParam(r, "id") == "" {
-			h.fail(w, service.ValidationError{Message: "更新时必须提供 id"})
+			h.fail(w, r, service.ValidationError{Message: "更新时必须提供 id"})
 			return
 		}
 	}
@@ -129,24 +170,12 @@ func (h *Gateway) Save(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.Service.Save(r.Context(), serverID, in)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": v})
 }
 
-func (h *Gateway) Catalog(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case strings.Contains(r.URL.Path, "/tool-changes/"):
-		serveCatalog(h, w, r, h.Service.Repo.ToolChangePage)
-	case strings.Contains(r.URL.Path, "/sync-records/"):
-		serveCatalog(h, w, r, h.Service.Repo.SyncRecordPage)
-	case strings.Contains(r.URL.Path, "/servers/"):
-		serveCatalog(h, w, r, h.Service.Repo.ServerPage)
-	default:
-		serveCatalog(h, w, r, h.Service.Repo.ToolPage)
-	}
-}
 func (h *Gateway) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	var command struct {
 		Ids []uint `json:"ids"`
@@ -155,19 +184,19 @@ func (h *Gateway) BatchDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(command.Ids) == 0 || len(command.Ids) > 100 {
-		h.fail(w, service.ValidationError{Message: "请选择 1 至 100 条服务记录"})
+		h.fail(w, r, service.ValidationError{Message: "请选择 1 至 100 条服务记录"})
 		return
 	}
 	seen := map[uint]bool{}
 	for _, id := range command.Ids {
 		if id == 0 || seen[id] {
-			h.fail(w, service.ValidationError{Message: "记录 ID 无效或重复"})
+			h.fail(w, r, service.ValidationError{Message: "记录 ID 无效或重复"})
 			return
 		}
 		seen[id] = true
 	}
 	if err := h.Service.BatchDelete(r.Context(), command.Ids); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
@@ -179,7 +208,7 @@ func (h *Gateway) Sync(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.Service.Sync(r.Context(), serverID)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": v})
@@ -196,10 +225,10 @@ func (h *Gateway) Test(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ve service.ValidationError
 		if errors.As(err, &ve) || errors.Is(err, service.ErrNotFound) {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
-		Write(w, 422, map[string]any{"message": err.Error()})
+		WriteError(w, r, http.StatusUnprocessableEntity, msg.BusinessRule, "server.test_failed", err.Error())
 		return
 	}
 	Write(w, 200, map[string]any{"data": map[string]any{"toolCount": count, "protocolVersion": version}})
@@ -210,7 +239,7 @@ func (h *Gateway) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Service.Delete(r.Context(), serverID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
@@ -227,11 +256,11 @@ func (h *Gateway) Enable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Enabled == nil {
-		Write(w, 400, map[string]any{"message": "缺少 enabled 字段"})
+		WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.missing_field", "缺少 enabled 字段")
 		return
 	}
 	if err := h.Service.Enable(r.Context(), recordID, *in.Enabled, strings.Contains(r.URL.Path, "/tools/")); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
@@ -239,12 +268,12 @@ func (h *Gateway) Enable(w http.ResponseWriter, r *http.Request) {
 func (h *Gateway) Tools(w http.ResponseWriter, r *http.Request) {
 	tools, err := h.Service.Repo.Tools(r.Context(), false)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	servers, err := h.Service.Repo.ListServers(r.Context())
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	byID := map[uint]model.Server{}
@@ -259,7 +288,7 @@ func (h *Gateway) Tools(w http.ResponseWriter, r *http.Request) {
 		}
 		var definition any
 		if err = json.Unmarshal([]byte(t.Definition), &definition); err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 		result = append(result, map[string]any{"id": t.Id, "serverId": t.ServerId, "serverName": server.Name, "name": t.Name, "gatewayName": t.GatewayName, "enabled": t.Enabled, "available": t.Enabled && server.Enabled, "definition": definition})
@@ -289,7 +318,7 @@ func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	server, err := h.Service.MCPServer(r.Context())
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	h.streamMCP(w, r, server)

@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ronannnn/infra/cfg"
-	"github.com/ronannnn/infra/log"
+	"github.com/ronannnn/infra/components/log"
 	"github.com/spf13/viper"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 )
@@ -22,6 +21,12 @@ const (
 	ConfigEnvKey       = "VEKEN_MCP_GATEWAY_CONFIG"
 	ConfigDefaultFile  = "config.default.toml"
 )
+
+type SysCfg struct {
+	HttpAddr    string `mapstructure:"http-addr"`
+	HttpPort    int    `mapstructure:"http-port"`
+	PrintRoutes bool   `mapstructure:"print-routes"`
+}
 
 // DbCfg describes the gateway's SQLite storage, rather than DSH's PostgreSQL DB.
 type DbCfg struct {
@@ -45,7 +50,7 @@ type Cfg struct {
 	ToolCallRecords   ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
 	ToolCallLog       ToolCallLogCfg             `mapstructure:"tool-call-log"`
 	Telemetry         TelemetryCfg               `mapstructure:"telemetry"`
-	Sys               cfg.Sys                    `mapstructure:"sys"`
+	Sys               SysCfg                     `mapstructure:"sys"`
 	Log               log.Cfg                    `mapstructure:"log"`
 	Db                DbCfg                      `mapstructure:"db"`
 	Web               WebCfg                     `mapstructure:"web"`
@@ -80,7 +85,7 @@ func NewCfg(filename string) (*Cfg, error) {
 		ToolCallRecords: ToolCallRecordsCfg{Enabled: true, RetentionDays: 0, MaxContentBytes: 16384},
 		ToolCallLog:     ToolCallLogCfg{StdoutEnabled: true},
 		Telemetry:       TelemetryCfg{ServiceName: ApplicationName, TracesEnabled: true, MetricsEnabled: true, HTTPEnabled: true, DatabaseEnabled: true, RuntimeEnabled: true, OperationsEnabled: true, SlowThreshold: time.Second},
-		Sys:             cfg.Sys{HttpAddr: "127.0.0.1", HttpPort: 18080},
+		Sys:             SysCfg{HttpAddr: "127.0.0.1", HttpPort: 18080},
 		Log:             log.Cfg{Level: "info", LogInConsole: true},
 		Db:              DbCfg{Path: ".data/gateway.db"},
 		ToolSync:        defaultToolSyncCfg(),
@@ -155,7 +160,7 @@ func NewCfg(filename string) (*Cfg, error) {
 // Loading happens inside Wire, not during package initialization, so startup
 // failures are returned and tests can inject configuration without global state.
 func ProvideCfg() (*Cfg, error)     { return NewCfg(configFilepath()) }
-func ProvideSysCfg(c *Cfg) *cfg.Sys { return &c.Sys }
+func ProvideSysCfg(c *Cfg) *SysCfg { return &c.Sys }
 func ProvideLogCfg(c *Cfg) *log.Cfg { return &c.Log }
 func ProvideDbCfg(c *Cfg) *DbCfg    { return &c.Db }
 func ProvideWebCfg(c *Cfg) *WebCfg  { return &c.Web }

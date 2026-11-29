@@ -9,8 +9,14 @@ import (
 	"gorm.io/gorm"
 )
 
-func (h *Gateway) ToolCalls(w http.ResponseWriter, r *http.Request) {
-	serveCatalog(h, w, r, h.Service.Repo.ToolCallPage)
+func (h *Gateway) ToolCallsQuery(w http.ResponseWriter, r *http.Request) {
+	serveQuery(h, w, r, h.Service.Repo.ToolCallQuery)
+}
+func (h *Gateway) ToolCallsMetadata(w http.ResponseWriter, r *http.Request) {
+	serveMetadata(w, r, "tool-call-records")
+}
+func (h *Gateway) ToolCallsExport(w http.ResponseWriter, r *http.Request) {
+	serveExportAll(h, w, r, h.Service.Repo.ToolCallExport)
 }
 
 func (h *Gateway) ToolCallDetail(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +30,7 @@ func (h *Gateway) ToolCallDetail(w http.ResponseWriter, r *http.Request) {
 		err = service.ErrNotFound
 	}
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": record})

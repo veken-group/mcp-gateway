@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/ronannnn/infra/model/response"
+	"github.com/ronannnn/infra/data/query"
+	"github.com/ronannnn/infra/msg"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
@@ -18,14 +18,20 @@ import (
 	"gorm.io/gorm"
 )
 
-func (h *Gateway) VirtualMCPs(w http.ResponseWriter, r *http.Request) {
-	serveCatalog(h, w, r, h.Service.Repo.VirtualMCPPage)
+func (h *Gateway) VirtualMCPsQuery(w http.ResponseWriter, r *http.Request) {
+	serveQuery(h, w, r, h.Service.Repo.VirtualMCPQuery)
+}
+func (h *Gateway) VirtualMCPsMetadata(w http.ResponseWriter, r *http.Request) {
+	serveMetadata(w, r, "virtual-mcps")
+}
+func (h *Gateway) VirtualMCPsExport(w http.ResponseWriter, r *http.Request) {
+	serveExportAll(h, w, r, h.Service.Repo.VirtualMCPExport)
 }
 
 func (h *Gateway) ListVirtualMCPs(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.Service.ListVirtualMCPs(r.Context(), strings.EqualFold(r.URL.Query().Get("enabled"), "true"))
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": rows})
@@ -38,7 +44,7 @@ func (h *Gateway) VirtualMCPDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := h.Service.VirtualMCPDetail(r.Context(), recordID)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": detail})
@@ -47,7 +53,7 @@ func (h *Gateway) VirtualMCPDetail(w http.ResponseWriter, r *http.Request) {
 func (h *Gateway) VirtualMCPOptions(w http.ResponseWriter, r *http.Request) {
 	options, err := h.Service.VirtualMCPOptions(r.Context())
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": options})
@@ -60,7 +66,7 @@ func (h *Gateway) PreviewVirtualMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := h.Service.PreviewVirtualMCP(r.Context(), in)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": preview})
@@ -82,13 +88,13 @@ func (h *Gateway) SaveVirtualMCP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if recordID == 0 {
-			Write(w, 400, map[string]any{"message": "更新时必须提供 id"})
+			WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.missing_id", "更新时必须提供 id")
 			return
 		}
 	}
 	detail, err := h.Service.SaveVirtualMCP(r.Context(), recordID, in)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": detail})
@@ -100,7 +106,7 @@ func (h *Gateway) DeleteVirtualMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Service.DeleteVirtualMCPs(r.Context(), []uint{recordID}); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
@@ -114,19 +120,19 @@ func (h *Gateway) BatchDeleteVirtualMCP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if len(command.Ids) == 0 || len(command.Ids) > 100 {
-		h.fail(w, service.ValidationError{Message: "请选择 1 至 100 个虚拟 MCP"})
+		h.fail(w, r, service.ValidationError{Message: "请选择 1 至 100 个虚拟 MCP"})
 		return
 	}
 	seen := map[uint]bool{}
 	for _, recordID := range command.Ids {
 		if recordID == 0 || seen[recordID] {
-			h.fail(w, service.ValidationError{Message: "记录 ID 无效或重复"})
+			h.fail(w, r, service.ValidationError{Message: "记录 ID 无效或重复"})
 			return
 		}
 		seen[recordID] = true
 	}
 	if err := h.Service.DeleteVirtualMCPs(r.Context(), command.Ids); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
@@ -144,27 +150,45 @@ func (h *Gateway) EnableVirtualMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Enabled == nil {
-		Write(w, 400, map[string]any{"message": "缺少 enabled 字段"})
+		WriteError(w, r, http.StatusBadRequest, msg.InvalidArgument, "request.missing_field", "缺少 enabled 字段")
 		return
 	}
 	if err := h.Service.EnableVirtualMCP(r.Context(), recordID, *in.Enabled); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": true})
 }
 
-func (h *Gateway) VirtualMCPTools(w http.ResponseWriter, r *http.Request) {
+func (h *Gateway) VirtualMCPToolsQuery(w http.ResponseWriter, r *http.Request) {
 	virtualMCPId, ok := id(w, r)
 	if !ok {
 		return
 	}
 	if _, err := h.Service.VirtualMCPDetail(r.Context(), virtualMCPId); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
-	serveCatalog(h, w, r, func(ctx context.Context, q query.Query, mode repo.CatalogMode) (*response.PageResult[model.VirtualMCPToolRow], error) {
-		return h.Service.Repo.VirtualMCPToolPage(ctx, virtualMCPId, q, mode)
+	serveQuery(h, w, r, func(ctx context.Context, req query.Request) (*repo.CatalogResult[model.VirtualMCPToolRow], error) {
+		return h.Service.Repo.VirtualMCPToolQuery(ctx, virtualMCPId, req)
+	})
+}
+
+func (h *Gateway) VirtualMCPToolsMetadata(w http.ResponseWriter, r *http.Request) {
+	serveMetadata(w, r, "virtual-mcp-tools")
+}
+
+func (h *Gateway) VirtualMCPToolsExport(w http.ResponseWriter, r *http.Request) {
+	virtualMCPId, ok := id(w, r)
+	if !ok {
+		return
+	}
+	if _, err := h.Service.VirtualMCPDetail(r.Context(), virtualMCPId); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	serveExportAll(h, w, r, func(ctx context.Context, req query.Request, emit func(model.VirtualMCPToolRow) error) (int64, error) {
+		return h.Service.Repo.VirtualMCPToolExport(ctx, virtualMCPId, req, emit)
 	})
 }
 
@@ -180,7 +204,7 @@ func (h *Gateway) VirtualMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	span.SetAttributes(
@@ -207,7 +231,7 @@ func (h *Gateway) VirtualMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 		h.streamMCP(w, r, server)

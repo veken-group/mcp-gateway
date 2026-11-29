@@ -186,7 +186,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if id == 0 {
 		if err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			requested := server.HealthCheckEnabled
-			if err := s.Repo.Servers.Create(ctx, tx, server); err != nil {
+			if err := tx.WithContext(ctx).Create(server).Error; err != nil {
 				return err
 			}
 			if !requested {

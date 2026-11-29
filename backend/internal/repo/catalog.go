@@ -1,183 +1,790 @@
 package repo
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/ronannnn/infra/model/response"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
 
-type QueryError struct{ Message string }
-
-func (e QueryError) Error() string { return e.Message }
-
-// Validate before calling infra's query builder: its string operators expect
-// strings, and private storage columns must never be queryable via the catalog.
-func validateQuery(q query.Query, columns map[string]string) error {
-	if q.Pagination.PageNum < 0 || q.Pagination.PageSize < 0 || q.Pagination.PageSize > 500 || q.Pagination.PageNum > 1000000 {
-		return QueryError{"分页参数无效，每页最多 500 条；导出可使用 pageSize=0"}
-	}
-	if len(q.SelectQuery) > 0 || len(q.OrQuery) > 0 {
-		return QueryError{"请通过 whereQuery 条件组查询，不支持自定义返回字段"}
-	}
-	total := 0
-	var group func([]query.WhereQueryItem, []query.WhereQueryItemGroup, int) error
-	group = func(items []query.WhereQueryItem, groups []query.WhereQueryItemGroup, depth int) error {
-		if depth > 8 {
-			return QueryError{"查询条件组嵌套过深"}
-		}
-		total += len(items) + len(groups)
-		if total > 100 {
-			return QueryError{"查询条件最多 100 项"}
-		}
-		for _, i := range items {
-			if _, ok := columns[i.Field]; !ok || i.Custom {
-				return QueryError{"不支持查询字段：" + i.Field}
-			}
-			if i.AndOr != "" && i.AndOr != "and" && i.AndOr != "or" {
-				return QueryError{"查询连接符必须为 and 或 or"}
-			}
-			switch i.Opr {
-			case "like", "not_like", "start_like", "end_like", "text_arr_str_like":
-				if i.Value != nil {
-					if _, ok := i.Value.(string); !ok {
-						return QueryError{"文本查询值必须为字符串"}
-					}
-				}
-				if i.Opr == "text_arr_str_like" {
-					return QueryError{"不支持数组查询"}
-				}
-			case "eq", "ne", "gt", "gte", "lt", "lte", "is", "is_not", "str_len_eq", "str_len_ne", "str_len_gt", "str_len_gte", "str_len_lt", "str_len_lte":
-				if !scalar(i.Value) {
-					return QueryError{"查询值必须为字符串、数字或布尔值"}
-				}
-			case "in", "not_in":
-				if i.Value != nil {
-					v := reflect.ValueOf(i.Value)
-					if v.Kind() != reflect.Slice || v.Len() > 1000 {
-						return QueryError{"集合查询值必须为数组，最多 1000 项"}
-					}
-					for n := 0; n < v.Len(); n++ {
-						if !scalar(v.Index(n).Interface()) {
-							return QueryError{"集合查询仅支持简单值"}
-						}
-					}
-				}
-			case "range_gt_lt", "range_gt_lte", "range_gte_lt", "range_gte_lte":
-				if i.Value != nil {
-					r, ok := query.ParseRange(i.Value)
-					if !ok || !scalar(r.Start) || !scalar(r.End) {
-						return QueryError{"范围查询值无效"}
-					}
-				}
-			case "is_null", "is_not_null", "is_empty", "is_not_empty":
-			default:
-				return QueryError{"不支持的查询操作符：" + i.Opr}
-			}
-		}
-		for _, g := range groups {
-			if g.AndOr != "" && g.AndOr != "and" && g.AndOr != "or" {
-				return QueryError{"查询连接符必须为 and 或 or"}
-			}
-			if err := group(g.Items, g.Groups, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := group(q.WhereQuery.Items, q.WhereQuery.Groups, 0); err != nil {
-		return err
-	}
-	for _, o := range q.OrderQuery {
-		if _, ok := columns[o.Field]; !ok || o.Custom {
-			return QueryError{"不支持排序字段：" + o.Field}
-		}
-		switch strings.ToLower(o.Order) {
-		case "asc", "desc", "str_len_asc", "str_len_desc":
-		default:
-			return QueryError{"排序方向无效"}
-		}
-	}
-	return nil
-}
-func scalar(v any) bool {
-	switch v.(type) {
-	case nil, string, bool, float64, float32, int, int64, uint:
-		return true
-	}
-	return false
+type CatalogResult[T any] struct {
+	Items    []T            `json:"items"`
+	PageInfo query.PageInfo `json:"pageInfo"`
+	Total    *int64         `json:"total,omitempty"`
 }
 
-type CatalogMode string
+type ColumnCapability struct {
+	View   bool `json:"view"`
+	Create bool `json:"create"`
+	Edit   bool `json:"edit"`
+	Export bool `json:"export"`
+	Filter bool `json:"filter"`
+	Sort   bool `json:"sort"`
+}
 
-const (
-	CatalogList      CatalogMode = "list"
-	CatalogCount     CatalogMode = "count"
-	CatalogCountList CatalogMode = "countlist"
+type ResourcePermission struct {
+	Resource      string                      `json:"resource"`
+	Controlled    bool                        `json:"controlled"`
+	RowControlled bool                        `json:"rowControlled"`
+	Actions       map[string]bool             `json:"actions"`
+	Columns       map[string]ColumnCapability `json:"columns"`
+}
+
+type catalogField struct {
+	query.Field
+	Column    string
+	UTCStored bool
+}
+
+type catalogSchema struct {
+	Table  string
+	Fields map[string]catalogField
+	Order  []string
+}
+
+type catalogSchemaOptions struct {
+	OmitFields     []string
+	NonQueryFields []string
+	EnumFields     map[string][]string
+}
+
+var (
+	identRegexp   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	utcColumns    = map[string]bool{"started_at": true, "finished_at": true, "occurred_at": true, "last_synced_at": true, "last_health_checked_at": true, "sent_at": true, "recovery_started_at": true, "unhealthy_since": true}
+	stringOps     = []string{"eq", "ne", "contains", "not_contains", "starts_with", "ends_with", "in", "not_in", "is_null", "is_not_null", "is_empty", "is_not_empty"}
+	enumOps       = []string{"eq", "ne", "in", "not_in", "is_null", "is_not_null"}
+	boolOps       = []string{"eq", "ne", "is_null", "is_not_null"}
+	numberOps     = []string{"eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "not_in", "is_null", "is_not_null"}
+	datetimeOps   = []string{"eq", "ne", "gt", "gte", "lt", "lte", "between", "is_null", "is_not_null"}
+	namingDefault = schema.NamingStrategy{}
 )
 
-func catalogPage[T schema.Tabler](ctx context.Context, db *gorm.DB, q query.Query, mode CatalogMode, source func(*gorm.DB) *gorm.DB, omitJSONTags ...string) (*response.PageResult[T], error) {
-	var row T
-	columns := query.CamelToSnakeFromStruct(row)
-	delete(columns, "definition")
-	delete(columns, "deletedAt")
-	for _, tag := range omitJSONTags {
-		delete(columns, tag)
+func describeCatalog[T schema.Tabler](opts catalogSchemaOptions) *catalogSchema {
+	var zero T
+	omit := map[string]bool{"deletedAt": true}
+	for _, f := range opts.OmitFields {
+		omit[f] = true
 	}
-	if err := validateQuery(q, columns); err != nil {
+	nonQuery := map[string]bool{}
+	for _, f := range opts.NonQueryFields {
+		nonQuery[f] = true
+	}
+	out := &catalogSchema{
+		Table:  zero.TableName(),
+		Fields: map[string]catalogField{},
+	}
+	var walk func(reflect.Type)
+	walk = func(t reflect.Type) {
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() != reflect.Struct {
+			return
+		}
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			if !sf.IsExported() {
+				continue
+			}
+			if sf.Anonymous {
+				walk(sf.Type)
+				continue
+			}
+			key := strings.Split(sf.Tag.Get("json"), ",")[0]
+			if key == "" || key == "-" || omit[key] {
+				continue
+			}
+			if _, exists := out.Fields[key]; exists {
+				continue
+			}
+			col := gormColumnName(sf)
+			ft := sf.Type
+			nullable := ft.Kind() == reflect.Pointer
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			fieldType, ops := classifyCatalogField(ft)
+			if enumVals, ok := opts.EnumFields[key]; ok {
+				fieldType = "enum"
+				ops = enumOps
+				_ = enumVals
+			}
+			queryable := !nonQuery[key] && fieldType != "opaque" && fieldType != "json" && identRegexp.MatchString(col)
+			var exposedOps []string
+			if queryable {
+				exposedOps = slices.Clone(ops)
+			}
+			cf := catalogField{
+				Field: query.Field{
+					Key:        key,
+					Type:       fieldType,
+					Nullable:   nullable,
+					Operators:  exposedOps,
+					Enum:       slices.Clone(opts.EnumFields[key]),
+					Readable:   true,
+					Filterable: queryable,
+					Sortable:   queryable && fieldType != "boolean",
+				},
+				Column:    col,
+				UTCStored: utcColumns[col],
+			}
+			out.Fields[key] = cf
+			out.Order = append(out.Order, key)
+		}
+	}
+	walk(reflect.TypeOf(zero))
+	return out
+}
+
+func gormColumnName(sf reflect.StructField) string {
+	gormTag := sf.Tag.Get("gorm")
+	for _, part := range strings.Split(gormTag, ";") {
+		if strings.HasPrefix(part, "column:") {
+			return strings.TrimPrefix(part, "column:")
+		}
+	}
+	return namingDefault.ColumnName("", sf.Name)
+}
+
+func classifyCatalogField(t reflect.Type) (string, []string) {
+	if t == reflect.TypeFor[time.Time]() {
+		return "datetime", datetimeOps
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return "string", stringOps
+	case reflect.Bool:
+		return "boolean", boolOps
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return "integer", numberOps
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "unsigned", numberOps
+	case reflect.Float32, reflect.Float64:
+		return "number", numberOps
+	default:
+		return "opaque", nil
+	}
+}
+
+func (s *catalogSchema) metadata() *query.Metadata {
+	fields := make([]query.Field, 0, len(s.Order))
+	for _, key := range s.Order {
+		fields = append(fields, s.Fields[key].Field)
+	}
+	return &query.Metadata{
+		Fields:          fields,
+		Relations:       []query.RelationMetadata{},
+		PaginationModes: []string{"offset"},
+		MaxPageSize:     500,
+	}
+}
+
+func (s *catalogSchema) permission(resource string, mutable bool) *ResourcePermission {
+	cols := make(map[string]ColumnCapability, len(s.Order))
+	for _, key := range s.Order {
+		f := s.Fields[key]
+		editable := mutable && key != "id" && key != "createdAt" && key != "updatedAt" && key != "version" && key != "createdBy" && key != "updatedBy"
+		cols[key] = ColumnCapability{
+			View:   f.Readable,
+			Create: editable,
+			Edit:   editable,
+			Export: f.Readable,
+			Filter: f.Filterable,
+			Sort:   f.Sortable,
+		}
+	}
+	return &ResourcePermission{
+		Resource:   resource,
+		Controlled: false,
+		Actions: map[string]bool{
+			"view":   true,
+			"create": mutable,
+			"edit":   mutable,
+			"delete": mutable,
+			"export": true,
+		},
+		Columns: cols,
+	}
+}
+
+var (
+	serverSchema = describeCatalog[model.ServerRow](catalogSchemaOptions{
+		NonQueryFields: []string{"protection"},
+	})
+	toolSchema = describeCatalog[model.ToolRow](catalogSchemaOptions{
+		NonQueryFields: []string{"definition"},
+	})
+	virtualMCPSchema = describeCatalog[model.VirtualMCPRow](catalogSchemaOptions{
+		NonQueryFields: []string{"protection", "sourceCount", "configuredToolCount", "effectiveToolCount", "invalidCount"},
+	})
+	virtualMCPToolSchema = describeCatalog[model.VirtualMCPToolRow](catalogSchemaOptions{
+		NonQueryFields: []string{"reason"},
+	})
+	toolChangeSchema = describeCatalog[model.ToolCatalogRevision](catalogSchemaOptions{
+		OmitFields:     []string{"snapshot", "changes", "notificationNextAt", "notificationPublished"},
+		NonQueryFields: []string{},
+	})
+	toolCallSchema = describeCatalog[model.ToolCallRow](catalogSchemaOptions{})
+	syncRecordSchema = describeCatalog[model.ToolSyncRecord](catalogSchemaOptions{})
+	healthEventSchema = describeCatalog[model.ServerHealthEvent](catalogSchemaOptions{})
+	notificationSchema = describeCatalog[model.Notification](catalogSchemaOptions{
+		OmitFields:     []string{"dedupeKey", "nextAt"},
+		NonQueryFields: []string{"recipients"},
+	})
+	alertSchema = describeCatalog[model.AlertTableRow](catalogSchemaOptions{
+		OmitFields: []string{"clearSince", "lastQueuedAt", "runID"},
+	})
+)
+
+func ResourceMetadata(resource string) (*query.Metadata, bool) {
+	s, _, ok := lookupCatalogSchema(resource)
+	if !ok {
+		return nil, false
+	}
+	return s.metadata(), true
+}
+
+func ResourcePermissions(resource string) (*ResourcePermission, bool) {
+	s, mutable, ok := lookupCatalogSchema(resource)
+	if !ok {
+		return nil, false
+	}
+	return s.permission(resource, mutable), true
+}
+
+func lookupCatalogSchema(resource string) (*catalogSchema, bool, bool) {
+	switch resource {
+	case "mcp-servers", "servers":
+		return serverSchema, true, true
+	case "mcp-tools", "tools":
+		return toolSchema, false, true
+	case "virtual-mcps":
+		return virtualMCPSchema, true, true
+	case "virtual-mcp-tools":
+		return virtualMCPToolSchema, false, true
+	case "tool-changes":
+		return toolChangeSchema, false, true
+	case "tool-call-records":
+		return toolCallSchema, false, true
+	case "sync-records":
+		return syncRecordSchema, false, true
+	case "health-events":
+		return healthEventSchema, false, true
+	case "notifications":
+		return notificationSchema, false, true
+	case "alerts":
+		return alertSchema, false, true
+	default:
+		return nil, false, false
+	}
+}
+
+type sqlPredicate struct {
+	SQL  string
+	Args []any
+}
+
+func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPredicate, error) {
+	if f == nil {
+		return sqlPredicate{SQL: "1 = 1"}, nil
+	}
+	if f.Relation != "" || f.Some != nil || f.None != nil || f.Exists != nil {
+		return sqlPredicate{}, query.Invalid(path, "relation", "当前资源不支持关联过滤")
+	}
+	if f.And != nil {
+		parts := make([]sqlPredicate, 0, len(f.And))
+		for i := range f.And {
+			p, err := compileCatalogFilter(s, &f.And[i], fmt.Sprintf("%s.and[%d]", path, i))
+			if err != nil {
+				return sqlPredicate{}, err
+			}
+			parts = append(parts, p)
+		}
+		return joinSQL("AND", parts), nil
+	}
+	if f.Or != nil {
+		parts := make([]sqlPredicate, 0, len(f.Or))
+		for i := range f.Or {
+			p, err := compileCatalogFilter(s, &f.Or[i], fmt.Sprintf("%s.or[%d]", path, i))
+			if err != nil {
+				return sqlPredicate{}, err
+			}
+			parts = append(parts, p)
+		}
+		return joinSQL("OR", parts), nil
+	}
+	if f.Not != nil {
+		inner, err := compileCatalogFilter(s, f.Not, path+".not")
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		return sqlPredicate{SQL: "NOT (" + inner.SQL + ")", Args: inner.Args}, nil
+	}
+	field, ok := s.Fields[f.Field]
+	if !ok || !field.Filterable {
+		return sqlPredicate{}, query.Invalid(path+".field", "field", "不支持查询字段："+f.Field)
+	}
+	if !slices.Contains(field.Operators, f.Op) {
+		return sqlPredicate{}, query.Invalid(path+".op", "operator", "不支持的查询操作符："+f.Op)
+	}
+	col := `"` + s.Table + `"."` + field.Column + `"`
+	switch f.Op {
+	case "is_null":
+		if len(bytes.TrimSpace(f.Value)) > 0 {
+			return sqlPredicate{}, query.Invalid(path+".value", "shape", "空值操作符不接受 value")
+		}
+		return sqlPredicate{SQL: col + " IS NULL"}, nil
+	case "is_not_null":
+		if len(bytes.TrimSpace(f.Value)) > 0 {
+			return sqlPredicate{}, query.Invalid(path+".value", "shape", "空值操作符不接受 value")
+		}
+		return sqlPredicate{SQL: col + " IS NOT NULL"}, nil
+	case "is_empty":
+		if len(bytes.TrimSpace(f.Value)) > 0 {
+			return sqlPredicate{}, query.Invalid(path+".value", "shape", "空值操作符不接受 value")
+		}
+		return sqlPredicate{SQL: "(" + col + " IS NULL OR " + col + " = '')"}, nil
+	case "is_not_empty":
+		if len(bytes.TrimSpace(f.Value)) > 0 {
+			return sqlPredicate{}, query.Invalid(path+".value", "shape", "空值操作符不接受 value")
+		}
+		return sqlPredicate{SQL: "(" + col + " IS NOT NULL AND " + col + " <> '')"}, nil
+	case "between":
+		return compileBetween(field, col, f.Value, path+".value")
+	case "in", "not_in":
+		return compileSet(field, col, f.Op, f.Value, path+".value")
+	case "contains", "not_contains", "starts_with", "ends_with":
+		val, err := parseFieldValue(field, f.Value, path+".value")
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		str, ok := val.(string)
+		if !ok {
+			return sqlPredicate{}, query.Invalid(path+".value", "type", "文本查询值必须为字符串")
+		}
+		escaped := escapeLike(str)
+		pattern := "%" + escaped + "%"
+		switch f.Op {
+		case "starts_with":
+			pattern = escaped + "%"
+		case "ends_with":
+			pattern = "%" + escaped
+		}
+		kw := "LIKE"
+		if f.Op == "not_contains" {
+			kw = "NOT LIKE"
+		}
+		return sqlPredicate{SQL: col + " " + kw + ` ? ESCAPE '\'`, Args: []any{pattern}}, nil
+	default:
+		val, err := parseFieldValue(field, f.Value, path+".value")
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		opSQL := map[string]string{"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[f.Op]
+		return comparePredicate(field, col, opSQL, val), nil
+	}
+}
+
+func comparePredicate(field catalogField, col, opSQL string, val any) sqlPredicate {
+	if field.Type == "datetime" && !field.UTCStored {
+		return sqlPredicate{SQL: "julianday(" + col + ") " + opSQL + " julianday(?)", Args: []any{val}}
+	}
+	return sqlPredicate{SQL: col + " " + opSQL + " ?", Args: []any{val}}
+}
+
+func compileBetween(field catalogField, col string, raw json.RawMessage, path string) (sqlPredicate, error) {
+	var bounds struct {
+		Start        json.RawMessage `json:"start"`
+		End          json.RawMessage `json:"end"`
+		IncludeStart *bool           `json:"includeStart"`
+		IncludeEnd   *bool           `json:"includeEnd"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&bounds); err != nil {
+		return sqlPredicate{}, query.Invalid(path, "type", "范围查询值格式无效")
+	}
+	if len(bytes.TrimSpace(bounds.Start)) == 0 && len(bytes.TrimSpace(bounds.End)) == 0 {
+		return sqlPredicate{}, query.Invalid(path, "range", "范围查询至少需要 start 或 end")
+	}
+	parts := []sqlPredicate{}
+	var startVal, endVal any
+	if len(bytes.TrimSpace(bounds.Start)) > 0 {
+		v, err := parseFieldValue(field, bounds.Start, path+".start")
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		startVal = v
+		op := ">"
+		if bounds.IncludeStart == nil || *bounds.IncludeStart {
+			op = ">="
+		}
+		parts = append(parts, comparePredicate(field, col, op, v))
+	}
+	if len(bytes.TrimSpace(bounds.End)) > 0 {
+		v, err := parseFieldValue(field, bounds.End, path+".end")
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		endVal = v
+		op := "<"
+		if bounds.IncludeEnd == nil || *bounds.IncludeEnd {
+			op = "<="
+		}
+		parts = append(parts, comparePredicate(field, col, op, v))
+	}
+	if startVal != nil && endVal != nil && compareParsed(startVal, endVal) > 0 {
+		return sqlPredicate{}, query.Invalid(path, "range", "起始值不能大于结束值")
+	}
+	return joinSQL("AND", parts), nil
+}
+
+func compileSet(field catalogField, col, op string, raw json.RawMessage, path string) (sqlPredicate, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return sqlPredicate{}, query.Invalid(path, "type", "集合查询值必须为数组")
+	}
+	if len(items) > 1000 {
+		return sqlPredicate{}, query.Invalid(path, "budget", "集合查询最多 1000 项")
+	}
+	if len(items) == 0 {
+		if op == "in" {
+			return sqlPredicate{SQL: "1 = 0"}, nil
+		}
+		return sqlPredicate{SQL: "1 = 1"}, nil
+	}
+	args := make([]any, 0, len(items))
+	placeholders := make([]string, 0, len(items))
+	for i, item := range items {
+		v, err := parseFieldValue(field, item, fmt.Sprintf("%s[%d]", path, i))
+		if err != nil {
+			return sqlPredicate{}, err
+		}
+		args = append(args, v)
+		placeholders = append(placeholders, "?")
+	}
+	kw := "IN"
+	if op == "not_in" {
+		kw = "NOT IN"
+	}
+	return sqlPredicate{SQL: col + " " + kw + " (" + strings.Join(placeholders, ",") + ")", Args: args}, nil
+}
+
+func parseFieldValue(field catalogField, raw json.RawMessage, path string) (any, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, query.Invalid(path, "type", "查询值不能为空")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, query.Invalid(path, "type", "查询值格式无效")
+	}
+	switch field.Type {
+	case "string", "enum":
+		s, ok := v.(string)
+		if !ok {
+			return nil, query.Invalid(path, "type", "查询值必须为字符串")
+		}
+		if len(s) > 4096 {
+			return nil, query.Invalid(path, "budget", "文本查询值过长")
+		}
+		if len(field.Enum) > 0 && !slices.Contains(field.Enum, s) {
+			return nil, query.Invalid(path, "enum", "查询值不在允许范围内")
+		}
+		return s, nil
+	case "boolean":
+		b, ok := v.(bool)
+		if !ok {
+			return nil, query.Invalid(path, "type", "查询值必须为布尔值")
+		}
+		return b, nil
+	case "integer":
+		num, ok := v.(json.Number)
+		if !ok {
+			return nil, query.Invalid(path, "type", "查询值必须为整数")
+		}
+		n, err := strconv.ParseInt(num.String(), 10, 64)
+		if err != nil {
+			return nil, query.Invalid(path, "type", "查询值必须为有效整数")
+		}
+		return n, nil
+	case "unsigned":
+		num, ok := v.(json.Number)
+		if !ok {
+			return nil, query.Invalid(path, "type", "查询值必须为非负整数")
+		}
+		n, err := strconv.ParseUint(num.String(), 10, 64)
+		if err != nil {
+			return nil, query.Invalid(path, "type", "查询值必须为有效非负整数")
+		}
+		return n, nil
+	case "number":
+		num, ok := v.(json.Number)
+		if !ok {
+			return nil, query.Invalid(path, "type", "查询值必须为数字")
+		}
+		n, err := num.Float64()
+		if err != nil {
+			return nil, query.Invalid(path, "type", "查询值必须为有效数字")
+		}
+		return n, nil
+	case "datetime":
+		s, ok := v.(string)
+		if !ok {
+			return nil, query.Invalid(path, "type", "时间查询值必须为带时区的 ISO 时间字符串")
+		}
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return nil, query.Invalid(path, "type", "时间格式无效，请使用带时区的 ISO 时间")
+		}
+		return t.UTC(), nil
+	default:
+		return nil, query.Invalid(path, "type", "不支持查询该字段类型")
+	}
+}
+
+func compareParsed(a, b any) int {
+	switch av := a.(type) {
+	case time.Time:
+		bv := b.(time.Time)
+		return av.Compare(bv)
+	case int64:
+		bv := b.(int64)
+		if av < bv {
+			return -1
+		}
+		if av > bv {
+			return 1
+		}
+		return 0
+	case uint64:
+		bv := b.(uint64)
+		if av < bv {
+			return -1
+		}
+		if av > bv {
+			return 1
+		}
+		return 0
+	case float64:
+		bv := b.(float64)
+		if av < bv {
+			return -1
+		}
+		if av > bv {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func joinSQL(op string, parts []sqlPredicate) sqlPredicate {
+	if len(parts) == 0 {
+		return sqlPredicate{SQL: "1 = 1"}
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	sqls := make([]string, 0, len(parts))
+	var args []any
+	for _, p := range parts {
+		sqls = append(sqls, "("+p.SQL+")")
+		args = append(args, p.Args...)
+	}
+	return sqlPredicate{SQL: "(" + strings.Join(sqls, " "+op+" ") + ")", Args: args}
+}
+
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	return strings.ReplaceAll(s, `_`, `\_`)
+}
+
+func prepareCatalogQuery(s *catalogSchema, req query.Request) (sqlPredicate, string, query.Page, error) {
+	if err := req.Validate(); err != nil {
+		return sqlPredicate{}, "", query.Page{}, err
+	}
+	if len(req.Expand) > 0 {
+		return sqlPredicate{}, "", query.Page{}, query.Invalid("expand", "unsupported", "当前资源不支持关联展开")
+	}
+	if req.ViewID != 0 {
+		return sqlPredicate{}, "", query.Page{}, query.Invalid("viewId", "unsupported", "当前资源不支持服务端视图")
+	}
+	for i, key := range req.Fields {
+		if f, ok := s.Fields[key]; !ok || !f.Readable {
+			return sqlPredicate{}, "", query.Page{}, query.Invalid(fmt.Sprintf("fields[%d]", i), "field", "不支持返回字段："+key)
+		}
+	}
+	page, err := req.Page.Normalize()
+	if err != nil {
+		return sqlPredicate{}, "", query.Page{}, err
+	}
+	if page.Mode == "cursor" {
+		return sqlPredicate{}, "", query.Page{}, query.Invalid("page.mode", "cursor_disabled", "当前仅支持页码分页")
+	}
+	where, err := compileCatalogFilter(s, req.Filter, "filter")
+	if err != nil {
+		return sqlPredicate{}, "", query.Page{}, err
+	}
+	seenSort := map[string]bool{}
+	orderParts := make([]string, 0, len(req.Sort)+1)
+	for i, item := range req.Sort {
+		if seenSort[item.Field] {
+			return sqlPredicate{}, "", query.Page{}, query.Invalid(fmt.Sprintf("sort[%d]", i), "sort", "排序字段重复："+item.Field)
+		}
+		seenSort[item.Field] = true
+		f, ok := s.Fields[item.Field]
+		if !ok || !f.Sortable {
+			return sqlPredicate{}, "", query.Page{}, query.Invalid(fmt.Sprintf("sort[%d].field", i), "sort", "不支持排序字段："+item.Field)
+		}
+		col := `"` + s.Table + `"."` + f.Column + `"`
+		dir := strings.ToUpper(item.Direction)
+		orderParts = append(orderParts, "("+col+" IS NULL) ASC", col+" "+dir)
+	}
+	if len(req.Sort) == 0 {
+		orderParts = append(orderParts, `"`+s.Table+`"."id" DESC`)
+	} else {
+		orderParts = append(orderParts, `"`+s.Table+`"."id" ASC`)
+	}
+	return where, strings.Join(orderParts, ", "), page, nil
+}
+
+func catalogQuery[T schema.Tabler](
+	ctx context.Context,
+	db *gorm.DB,
+	s *catalogSchema,
+	req query.Request,
+	source func(*gorm.DB) *gorm.DB,
+) (*CatalogResult[T], error) {
+	where, orderSQL, page, err := prepareCatalogQuery(s, req)
+	if err != nil {
 		return nil, err
 	}
-	filter := query.ConditionFilter{EnableWhere: true, EnableOrder: true}
-	conditions, err := catalogConditions(q, row, filter)
-	if err != nil {
-		return nil, QueryError{err.Error()}
+	result := &CatalogResult[T]{
+		Items: []T{},
+		PageInfo: query.PageInfo{
+			Number: page.Number,
+			Size:   page.Size,
+		},
 	}
-	pagination := q.Pagination
-	if pagination.PageSize > 0 && pagination.PageNum == 0 {
-		pagination.PageNum = 1
-	}
-	result := &response.PageResult[T]{List: []*T{}, PageNum: pagination.PageNum, PageSize: pagination.PageSize}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		makeBase := func() *gorm.DB { return tx.Table("(?) AS "+row.TableName(), source(tx)).Scopes(conditions) }
-		if mode != CatalogList {
-			if e := makeBase().Count(&result.Total).Error; e != nil {
+		makeBase := func() *gorm.DB {
+			return tx.Table("(?) AS "+s.Table, source(tx)).Where(where.SQL, where.Args...)
+		}
+		if req.IncludeTotal {
+			var total int64
+			if e := makeBase().Count(&total).Error; e != nil {
 				return e
 			}
+			result.Total = &total
 		}
-		if mode == CatalogCount {
-			return nil
+		var rows []T
+		offset := (page.Number - 1) * page.Size
+		if e := makeBase().Order(orderSQL).Limit(page.Size + 1).Offset(offset).Find(&rows).Error; e != nil {
+			return e
 		}
-		list := makeBase()
-		// Apply tie-breakers after the deferred query scope, so user sorting wins.
-		list = list.Scopes(func(ordered *gorm.DB) *gorm.DB {
-			if len(q.OrderQuery) == 0 {
-				return ordered.Order(fmt.Sprintf("%s.id DESC", row.TableName()))
-			}
-			return ordered.Order(row.TableName() + ".id ASC")
-		})
-		return list.Scopes(query.Paginate(pagination)).Find(&result.List).Error
+		if len(rows) > page.Size {
+			result.PageInfo.HasMore = true
+			rows = rows[:page.Size]
+		}
+		if rows == nil {
+			rows = []T{}
+		}
+		result.Items = rows
+		return nil
 	})
 	return result, err
 }
-func (r *Gateway) ServerPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ServerRow], error) {
-	return catalogPage[model.ServerRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		fields, args := r.healthSummarySQL(time.Now().UTC())
-		return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || s.id").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
+
+func catalogExport[T schema.Tabler](
+	ctx context.Context,
+	db *gorm.DB,
+	s *catalogSchema,
+	req query.Request,
+	source func(*gorm.DB) *gorm.DB,
+	enrich func([]T) error,
+	emit func(T) error,
+) (int64, error) {
+	req.Page = query.Page{Mode: "offset", Number: 1, Size: 500}
+	where, orderSQL, _, err := prepareCatalogQuery(s, req)
+	if err != nil {
+		return 0, err
+	}
+	const chunkSize = 500
+	const maxExportRows = 50000
+	var count int64
+	for offset := 0; offset < maxExportRows; offset += chunkSize {
+		var rows []T
+		if err := db.WithContext(ctx).
+			Table("(?) AS "+s.Table, source(db.WithContext(ctx))).
+			Where(where.SQL, where.Args...).
+			Order(orderSQL).
+			Limit(chunkSize).
+			Offset(offset).
+			Find(&rows).Error; err != nil {
+			return count, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		if enrich != nil {
+			if err := enrich(rows); err != nil {
+				return count, err
+			}
+		}
+		for i := range rows {
+			if err := emit(rows[i]); err != nil {
+				return count, err
+			}
+			count++
+		}
+		if len(rows) < chunkSize {
+			break
+		}
+	}
+	return count, nil
+}
+
+func (r *Gateway) serverSource(tx *gorm.DB) *gorm.DB {
+	fields, args := r.healthSummarySQL(time.Now().UTC())
+	return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || s.id").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
    (SELECT COUNT(*) FROM mcp_tools t WHERE t.server_id=s.id AND t.deleted_at IS NULL) AS tool_count,
    CASE WHEN s.headers IS NOT NULL AND s.headers NOT IN ('','{}','null') THEN 1 ELSE 0 END AS has_headers`, args...).Where("s.deleted_at IS NULL")
-	})
 }
-func (r *Gateway) ToolPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.ToolRow], error) {
-	return catalogPage[model.ToolRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		return tx.Table("mcp_tools t").Joins("JOIN mcp_servers s ON s.id=t.server_id AND s.deleted_at IS NULL").Select(`t.id,t.created_at,t.updated_at,t.deleted_at,t.version,t.server_id,s.name AS server_name,t.name,t.gateway_name,t.definition,t.enabled,
+
+func (r *Gateway) toolSource(tx *gorm.DB) *gorm.DB {
+	return tx.Table("mcp_tools t").Joins("JOIN mcp_servers s ON s.id=t.server_id AND s.deleted_at IS NULL").Select(`t.id,t.created_at,t.updated_at,t.deleted_at,t.version,t.server_id,s.name AS server_name,t.name,t.gateway_name,t.definition,t.enabled,
    COALESCE(json_extract(t.definition,'$.description'),'') AS description,
    CASE WHEN s.enabled AND t.enabled THEN 1 ELSE 0 END AS available`).Where("t.deleted_at IS NULL")
-	})
+}
+
+func (r *Gateway) ServerQuery(ctx context.Context, req query.Request) (*CatalogResult[model.ServerRow], error) {
+	return catalogQuery[model.ServerRow](ctx, r.DB, serverSchema, req, r.serverSource)
+}
+
+func (r *Gateway) ServerExport(ctx context.Context, req query.Request, emit func(model.ServerRow) error) (int64, error) {
+	return catalogExport[model.ServerRow](ctx, r.DB, serverSchema, req, r.serverSource, nil, emit)
+}
+
+func (r *Gateway) ToolQuery(ctx context.Context, req query.Request) (*CatalogResult[model.ToolRow], error) {
+	return catalogQuery[model.ToolRow](ctx, r.DB, toolSchema, req, r.toolSource)
+}
+
+func (r *Gateway) ToolExport(ctx context.Context, req query.Request, emit func(model.ToolRow) error) (int64, error) {
+	return catalogExport[model.ToolRow](ctx, r.DB, toolSchema, req, r.toolSource, nil, emit)
 }

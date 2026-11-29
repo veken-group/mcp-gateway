@@ -1,8 +1,7 @@
 package model
 
 import (
-	infraModel "github.com/ronannnn/infra/model"
-	"net/http"
+	"github.com/ronannnn/infra/data/entity"
 )
 
 const (
@@ -14,7 +13,7 @@ const (
 // curated view over tools that remain owned by their source MCP Server.
 type VirtualMCP struct {
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
-	infraModel.Base
+	entity.Base
 	Name        string `json:"name" gorm:"not null;uniqueIndex"`
 	Slug        string `json:"slug" gorm:"not null;uniqueIndex"`
 	Description string `json:"description"`
@@ -22,14 +21,6 @@ type VirtualMCP struct {
 }
 
 func (VirtualMCP) TableName() string { return "mcp_virtual_mcps" }
-func (m VirtualMCP) WithOprFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetOprFromReq(r)
-	return m
-}
-func (m VirtualMCP) WithUpdaterFromReq(r *http.Request) infraModel.Crudable {
-	m.OprBy = infraModel.GetUpdaterFromReq(r)
-	return m
-}
 
 // ServerNamespace is a display snapshot used after a source Server is removed.
 // Resolution still uses ServerId; namespace is never used as an identity key.
@@ -75,7 +66,7 @@ type VirtualMCPInput struct {
 // pagination so they stay out of the dynamic-query column allow-list.
 type VirtualMCPRow struct {
 	Protection CallProtection `json:"protection" gorm:"serializer:json"`
-	infraModel.BaseModel
+	entity.BaseModel
 	Name                string `json:"name"`
 	Slug                string `json:"slug"`
 	Description         string `json:"description"`

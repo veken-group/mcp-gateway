@@ -5,8 +5,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/ronannnn/infra/model/request/query"
-	"github.com/ronannnn/infra/model/response"
+	"github.com/ronannnn/infra/data/query"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 )
@@ -110,21 +109,38 @@ func (r *Gateway) ListVirtualMCPs(ctx context.Context, enabledOnly bool) ([]mode
 	return rows, nil
 }
 
-func (r *Gateway) VirtualMCPPage(ctx context.Context, q query.Query, mode CatalogMode) (*response.PageResult[model.VirtualMCPRow], error) {
-	page, err := catalogPage[model.VirtualMCPRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
-		return tx.Table("mcp_virtual_mcps v").
-			Select("v.id,v.created_at,v.updated_at,v.deleted_at,v.version,v.created_by,v.updated_by,v.name,v.slug,v.description,v.enabled,v.protection").
-			Where("v.deleted_at IS NULL")
-	}, "sourceCount", "configuredToolCount", "effectiveToolCount", "invalidCount")
+func (r *Gateway) virtualMCPSource(tx *gorm.DB) *gorm.DB {
+	return tx.Table("mcp_virtual_mcps v").
+		Select("v.id,v.created_at,v.updated_at,v.deleted_at,v.version,v.created_by,v.updated_by,v.name,v.slug,v.description,v.enabled,v.protection").
+		Where("v.deleted_at IS NULL")
+}
+
+func (r *Gateway) VirtualMCPQuery(ctx context.Context, req query.Request) (*CatalogResult[model.VirtualMCPRow], error) {
+	page, err := catalogQuery[model.VirtualMCPRow](ctx, r.DB, virtualMCPSchema, req, r.virtualMCPSource)
 	if err != nil {
 		return nil, err
 	}
-	if mode != CatalogCount {
-		if err := r.populateVirtualMCPCounts(ctx, page.List); err != nil {
-			return nil, err
-		}
+	if err := r.populateVirtualMCPRowCounts(ctx, page.Items); err != nil {
+		return nil, err
 	}
 	return page, nil
+}
+
+func (r *Gateway) VirtualMCPExport(ctx context.Context, req query.Request, emit func(model.VirtualMCPRow) error) (int64, error) {
+	return catalogExport[model.VirtualMCPRow](ctx, r.DB, virtualMCPSchema, req, r.virtualMCPSource, func(rows []model.VirtualMCPRow) error {
+		return r.populateVirtualMCPRowCounts(ctx, rows)
+	}, emit)
+}
+
+func (r *Gateway) populateVirtualMCPRowCounts(ctx context.Context, rows []model.VirtualMCPRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ptrs := make([]*model.VirtualMCPRow, len(rows))
+	for i := range rows {
+		ptrs[i] = &rows[i]
+	}
+	return r.populateVirtualMCPCounts(ctx, ptrs)
 }
 
 func (r *Gateway) loadVirtualMCPData(ctx context.Context, ids []uint) (*virtualMCPData, error) {
@@ -359,29 +375,42 @@ func (r *Gateway) VirtualMCPOptions(ctx context.Context) (*model.VirtualMCPOptio
 	return result, nil
 }
 
-func (r *Gateway) VirtualMCPToolPage(ctx context.Context, id uint, q query.Query, mode CatalogMode) (*response.PageResult[model.VirtualMCPToolRow], error) {
-	page, err := catalogPage[model.VirtualMCPToolRow](ctx, r.DB, q, mode, func(tx *gorm.DB) *gorm.DB {
+func (r *Gateway) virtualMCPToolSource(id uint) func(*gorm.DB) *gorm.DB {
+	return func(tx *gorm.DB) *gorm.DB {
 		return tx.Table("mcp_tools t").
 			Joins("JOIN mcp_servers s ON s.id = t.server_id AND s.deleted_at IS NULL").
 			Joins("JOIN mcp_virtual_mcp_sources vs ON vs.virtual_mcp_id = ? AND vs.server_id = t.server_id", id).
 			Select("t.id,t.server_id,s.name AS server_name,s.namespace,t.name,t.gateway_name,COALESCE(json_extract(t.definition,'$.description'),'') AS description,t.enabled,s.enabled AS server_enabled,CASE WHEN s.enabled AND t.enabled THEN 1 ELSE 0 END AS available").
 			Where("t.deleted_at IS NULL").
 			Where("(vs.mode = ? OR EXISTS (SELECT 1 FROM mcp_virtual_mcp_source_tools st WHERE st.virtual_mcp_id = vs.virtual_mcp_id AND st.server_id = vs.server_id AND st.tool_name = t.name))", model.VirtualMCPSourceModeAll)
-	}, "reason")
+	}
+}
+
+func populateVirtualMCPToolReasons(rows []model.VirtualMCPToolRow) {
+	for i := range rows {
+		switch {
+		case !rows[i].ServerEnabled:
+			rows[i].Reason = "来源 Server 已停用"
+		case !rows[i].Enabled:
+			rows[i].Reason = "工具已停用"
+		}
+	}
+}
+
+func (r *Gateway) VirtualMCPToolQuery(ctx context.Context, id uint, req query.Request) (*CatalogResult[model.VirtualMCPToolRow], error) {
+	page, err := catalogQuery[model.VirtualMCPToolRow](ctx, r.DB, virtualMCPToolSchema, req, r.virtualMCPToolSource(id))
 	if err != nil {
 		return nil, err
 	}
-	if mode != CatalogCount {
-		for _, row := range page.List {
-			switch {
-			case !row.ServerEnabled:
-				row.Reason = "来源 Server 已停用"
-			case !row.Enabled:
-				row.Reason = "工具已停用"
-			}
-		}
-	}
+	populateVirtualMCPToolReasons(page.Items)
 	return page, nil
+}
+
+func (r *Gateway) VirtualMCPToolExport(ctx context.Context, id uint, req query.Request, emit func(model.VirtualMCPToolRow) error) (int64, error) {
+	return catalogExport[model.VirtualMCPToolRow](ctx, r.DB, virtualMCPToolSchema, req, r.virtualMCPToolSource(id), func(rows []model.VirtualMCPToolRow) error {
+		populateVirtualMCPToolReasons(rows)
+		return nil
+	}, emit)
 }
 
 // EffectiveVirtualMCPTools returns only tools that are currently callable.

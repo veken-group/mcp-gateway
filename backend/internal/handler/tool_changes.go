@@ -15,7 +15,7 @@ func (h *Gateway) ToolChange(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	detail, err := h.Service.ToolChangeDetail(ctx, revisionID)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -36,7 +36,7 @@ func (h *Gateway) PublishTools(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	server, err := h.Service.PublishTools(ctx, serverID, command.RevisionId)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	Write(w, 200, map[string]any{"data": server})

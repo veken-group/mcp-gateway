@@ -218,15 +218,15 @@ func TestVirtualMCPAdminAPI(t *testing.T) {
 		t.Fatalf("create = %+v", createResult.Data)
 	}
 
-	list := postJSON(t, gateway.URL+"/api/v1/virtual-mcps/countlist", map[string]any{"pagination": map[string]any{"pageNum": 1, "pageSize": 10}})
+	list := postJSON(t, gateway.URL+"/api/v1/virtual-mcps/query", map[string]any{"page": map[string]any{"mode": "offset", "number": 1, "size": 10}, "includeTotal": true})
 	var listResult struct {
 		Data struct {
-			List  []model.VirtualMCPRow `json:"list"`
+			Items []model.VirtualMCPRow `json:"items"`
 			Total int                   `json:"total"`
 		} `json:"data"`
 	}
 	decodeJSON(t, list, &listResult)
-	if listResult.Data.Total != 1 || len(listResult.Data.List) != 1 {
+	if listResult.Data.Total != 1 || len(listResult.Data.Items) != 1 {
 		t.Fatalf("list = %+v", listResult.Data)
 	}
 
