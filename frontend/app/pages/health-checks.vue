@@ -1,21 +1,35 @@
 <script setup lang="ts">
 import type { HealthEvent } from "~/types/gateway";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
 
 const columns = useHealthEventColumns(true);
-const useEventsApi = () => useApi<HealthEvent>("/health-events");
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility("mcp-health-checks", columns);
+
+const source = useGatewayClient().resource<HealthEvent>(
+  "/health-events",
+  "health-events",
+);
 </script>
 
 <template>
-  <ProTablePage
-    name="mcp-health-checks"
-    cn-name="健康检查"
-    class="[&>div:last-of-type>div.truncate]:hidden"
-    :use-api-group="useEventsApi"
-    :biz-columns="columns"
-    disable-creation
-    disable-row-actions
-    disable-row-selection
-    disable-batch-deletion
-    :export-excel="{ filename: '健康检查', filenameWithDateTime: true }"
-  />
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <ProResourceTable
+      settings-key="mcp-health-checks"
+      title="健康检查"
+      :source="source"
+      :columns="columns"
+      :fill="true"
+      read-only
+      :search-fields="['serverName', 'namespace', 'errorMessage']"
+      :filter-choices="filterChoices"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+    </ProResourceTable>
+  </div>
 </template>

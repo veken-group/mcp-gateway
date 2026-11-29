@@ -17,14 +17,9 @@ function update(key: keyof CallProtectionPolicy, value: string | number) {
 async function load() {
   error.value = "";
   try {
-    const { data } = await useGetFetch<CallProtectionPolicy>(
+    defaults.value = await useGatewayClient().request<CallProtectionPolicy>(
       "/call-protection/defaults",
     );
-    if (data.value.error) {
-      error.value = data.value.error.message;
-      return;
-    }
-    defaults.value = data.value.data;
   } catch {
     error.value = "默认配置读取失败";
   }

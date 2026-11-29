@@ -7,9 +7,15 @@ import {
   USwitch,
   UTooltip,
 } from "#components";
-import type { QueryTemplate, VColumn, TableSettings } from "v-nuxt-ui/types";
+import type { Filter } from "v-nuxt-ui/infra";
+import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPServer, MCPTool } from "~/types/gateway";
-import { serverCatalogQuery } from "~/utils/serverCatalogQuery";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
+
 const props = withDefaults(
   defineProps<{
     server: MCPServer;
@@ -25,28 +31,23 @@ const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolDefinitionModal);
 const testModal = useOverlay().create(ToolTestModal);
 const api = useToolsApi();
-const nuxt = useNuxtApp();
 const toast = useToast();
-const toolbarReady = ref(false);
-onMounted(() => (toolbarReady.value = true));
 const search = ref("");
 const searchQuery = refDebounced(search, 300);
-const localToolbarId = `server-tools-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
 const tableName = `mcp-server-tools-${props.server.id}`;
 const pending = reactive(new Set<number>());
-const useServerToolsApi = () => ({
-  ...api,
-  countAndList: (query: QueryTemplate<MCPTool>) => {
-    const scoped = serverCatalogQuery(query, props.server.id);
-    if (searchQuery.value.trim())
-      scoped.whereQuery!.items!.push({
-        field: "gatewayName",
-        opr: "like",
-        value: searchQuery.value.trim(),
-      });
-    return api.countAndList(scoped);
-  },
+
+const scopedSource = withScopedSource(api, () => {
+  const filters: Filter[] = [
+    { field: "serverId", op: "eq", value: props.server.id },
+  ];
+  const keyword = searchQuery.value.trim();
+  if (keyword) {
+    filters.push({ field: "gatewayName", op: "contains", value: keyword });
+  }
+  return filters;
 });
+
 const columns = [
   {
     accessorKey: "enabled",
@@ -68,7 +69,6 @@ const columns = [
           toggle(row.original, Boolean(value)),
       }),
   },
-
   {
     accessorKey: "name",
     header: "工具名称",
@@ -125,7 +125,7 @@ const columns = [
       ),
   },
   {
-    accessorKey: "test",
+    id: "test",
     header: "测试",
     cell: ({ row }) =>
       h(UButton, {
@@ -137,25 +137,10 @@ const columns = [
       }),
   },
 ] satisfies VColumn<MCPTool>[];
-// Reconcile the old list's saved column order with this embedded table's fixed schema.
-// Keep page size, filters, and stored widths while putting the tool switch first.
-const settings = useLocalStorage<TableSettings<MCPTool> | null>(
-  `${tableName}-table-settings`,
-  null,
-  { serializer: { read: JSON.parse, write: JSON.stringify } },
-);
-if (settings.value?.columns) {
-  const stored = settings.value.columns;
-  const ordered = columns.map((column) => ({
-    ...stored.find((item) => item.accessorKey === column.accessorKey),
-    accessorKey: String(column.accessorKey),
-    fixed: "unfixed" as const,
-    checked: column.accessorKey !== "description",
-  }));
-  if (JSON.stringify(stored) !== JSON.stringify(ordered)) {
-    settings.value = { ...settings.value, columns: ordered };
-  }
-}
+
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility(tableName, columns);
+
 useLazyTableRefresh(
   () => props.active,
   () => [
@@ -167,21 +152,17 @@ useLazyTableRefresh(
     props.revision,
     searchQuery.value,
   ],
-  // ProTable forwards to fetchList(fromStart); its published ref type omits the argument.
-  () =>
-    (table.value?.refresh as ((fromStart: boolean) => unknown) | undefined)?.(
-      true,
-    ),
+  () => {
+    if (table.value) table.value.state.page.value = 1;
+    void table.value?.refresh();
+  },
 );
+
 async function toggle(tool: MCPTool, enabled: boolean) {
   if (pending.has(tool.id)) return;
   pending.add(tool.id);
   try {
-    const { data } = await nuxt.runWithContext(() =>
-      api.setEnabled(tool.id, enabled),
-    );
-    if (data.value.error) return;
-    // Refresh so enabled filters and totals remain accurate.
+    await api.setEnabled(tool.id, enabled);
     await table.value?.refresh();
   } catch (e) {
     toast.add({
@@ -240,9 +221,9 @@ async function toggle(tool: MCPTool, enabled: boolean) {
     </UAccordion>
     <section
       :aria-label="`${server.name} 的工具`"
-      class="monitor-section-card catalog-card"
+      class="monitor-section-card catalog-card flex h-[30rem] flex-col overflow-hidden"
     >
-      <header class="monitor-section-heading catalog-heading">
+      <header class="monitor-section-heading catalog-heading shrink-0">
         <h4>
           <span class="stat-icon"><UIcon name="i-lucide-wrench" /></span
           >工具目录<UBadge
@@ -261,25 +242,21 @@ async function toggle(tool: MCPTool, enabled: boolean) {
             size="xs"
             class="catalog-search"
           />
-          <div :id="localToolbarId" class="catalog-table-actions" />
         </div>
       </header>
-      <ProTable
-        ref="table"
-        :name="tableName"
-        cn-name="工具目录"
-        class="catalog-table h-[26rem] min-w-0 [&>div:last-of-type>div.truncate]:hidden"
-        :toolbar-portal="`#${localToolbarId}`"
-        :toolbar-visible="active && toolbarReady"
-        :use-api-group="useServerToolsApi"
-        :biz-columns="columns"
-        disable-creation
-        disable-row-actions
-        disable-row-selection
-        disable-batch-deletion
-        disable-order-query
-        disable-settings
-      />
+      <div class="min-h-0 flex-1 overflow-hidden">
+        <ProResourceTable
+          ref="table"
+          :settings-key="tableName"
+          title="工具目录"
+          class="catalog-table h-full min-w-0"
+          :source="scopedSource"
+          :columns="columns"
+          :fill="true"
+          read-only
+          :filter-choices="filterChoices"
+        />
+      </div>
     </section>
   </div>
 </template>

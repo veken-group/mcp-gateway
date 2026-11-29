@@ -1,42 +1,34 @@
-import type { QueryTemplate, WhereQueryItemGroup } from "v-nuxt-ui/types";
+import type { Filter, QueryRequest } from "v-nuxt-ui/infra";
+import type { ResourceTableSource } from "~/utils/resourceTable";
 
-// Keep the scope constraint outside user filters, including OR condition groups.
-export function scopedCatalogQuery<T>(
-  query: QueryTemplate<T>,
-  field: string,
-  value: number | string,
-): QueryTemplate<T> {
-  function clean(group: WhereQueryItemGroup<T>): WhereQueryItemGroup<T> {
-    return {
-      andOr: group.andOr,
-      items: group.items?.map(
-        ({ extraData, whereQuerySection, ...item }) => item,
-      ),
-      groups: group.groups?.map(clean),
-    };
-  }
+export function combineFilters(...filters: (Filter | undefined)[]): Filter | undefined {
+  const valid = filters.filter((f): f is Filter => Boolean(f));
+  if (!valid.length) return undefined;
+  if (valid.length === 1) return valid[0];
+  return { and: valid };
+}
+
+export function scopeQuery(query: QueryRequest, ...conditions: Filter[]): QueryRequest {
+  const filter = combineFilters(...conditions, query.filter);
+  return filter ? { ...query, filter } : query;
+}
+
+export function withScopedSource<T>(
+  source: ResourceTableSource<T>,
+  getFilters: () => Filter[],
+): ResourceTableSource<T> {
   return {
-    pagination: query.pagination,
-    orderQuery: query.orderQuery,
-    whereQuery: {
-      items: [{ field, opr: "eq", value }],
-      groups: query.whereQuery
-        ? [{ ...clean(query.whereQuery), andOr: "and" }]
-        : [],
-    },
+    ...source,
+    query: (query: QueryRequest, signal?: AbortSignal) =>
+      source.query(scopeQuery(query, ...getFilters()), signal),
+    ...(source.exportAll
+      ? {
+          exportAll: (
+            query: QueryRequest,
+            onItem: (item: T) => void,
+            signal?: AbortSignal,
+          ) => source.exportAll!(scopeQuery(query, ...getFilters()), onItem, signal),
+        }
+      : {}),
   };
-}
-
-export function serverCatalogQuery<T>(
-  query: QueryTemplate<T>,
-  serverId: number,
-): QueryTemplate<T> {
-  return scopedCatalogQuery(query, "serverId", serverId);
-}
-
-export function virtualMcpCatalogQuery<T>(
-  query: QueryTemplate<T>,
-  virtualMcpId: number,
-): QueryTemplate<T> {
-  return scopedCatalogQuery(query, "virtualMcpId", virtualMcpId);
 }

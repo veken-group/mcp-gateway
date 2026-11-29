@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import * as z from "zod";
-import { ProFormSaveModalTemplateConfirmUpdateModal } from "#components";
+import { ConfirmUpdateModal } from "#components";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type {
   VirtualMCP,
@@ -49,9 +49,7 @@ const tabs = [
 const initialValues = ref<Partial<VirtualMCP>>(
   JSON.parse(JSON.stringify(newValues.value)),
 );
-const confirmModal = useOverlay().create(
-  ProFormSaveModalTemplateConfirmUpdateModal,
-);
+const confirmModal = useOverlay().create(ConfirmUpdateModal);
 const isEdit = computed(() => !!props.model.id);
 const detail = ref<VirtualMCPDetail>();
 const servers = ref<VirtualMCPOptionServer[]>([]);
@@ -172,12 +170,7 @@ async function load() {
   loadError.value = "";
   try {
     if (isEdit.value) {
-      const { data } = await api.getById(props.model.id!);
-      if (data.value.error) {
-        loadError.value = data.value.error.message;
-        return;
-      }
-      const value = data.value.data;
+      const value = await api.getById(props.model.id!);
       detail.value = value;
       protection.value = value.protection ?? {};
       Object.assign(newValues.value, {
@@ -194,12 +187,8 @@ async function load() {
         toolNames: source.tools.map((tool) => tool.name),
       }));
     }
-    const { data: optionsData } = await api.options();
-    if (optionsData.value.error) {
-      loadError.value = optionsData.value.error.message;
-      return;
-    }
-    servers.value = optionsData.value.data.servers || [];
+    const optionsData = await api.options();
+    servers.value = optionsData.servers || [];
     // The editor uses explicit selections; expand older all-mode sources once.
     sources.value = sources.value.map((source) => ({
       ...source,
@@ -289,12 +278,7 @@ async function confirmChanges() {
   }).result);
 }
 async function submit(command: VirtualMCPInput) {
-  const { data } = await api.save(command);
-  if (data.value.error) {
-    error.value = data.value.error.message;
-    return false;
-  }
-  const saved = data.value.data;
+  const saved = await api.save(command);
   toast.add({
     title: isEdit.value ? "虚拟 MCP 已更新" : "虚拟 MCP 已创建",
     description: saved.effectiveToolCount === 0

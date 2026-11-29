@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import type { QueryTemplate } from "v-nuxt-ui/types";
+import type { Filter } from "v-nuxt-ui/infra";
 import { ToolCallDetails } from "#components";
 import type { ToolCall } from "~/types/toolCall";
 import { useToolCallColumns } from "~/composables/toolCall/useToolCallColumns";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
 import {
-  serverCatalogQuery,
-  virtualMcpCatalogQuery,
-} from "~/utils/serverCatalogQuery";
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
+
 const props = defineProps<{
   serverId?: number;
   virtualMcpId?: number;
@@ -19,36 +21,46 @@ const props = defineProps<{
   revision: number;
 }>();
 const columns = useToolCallColumns();
+const filterChoices = extractFilterChoices(columns);
 const table = useTemplateRef("table");
-const api = useApi<ToolCall>("/tool-call-records");
-// Scope to one Server or one virtual entry without trusting user filters.
-const useRecordsApi = () => ({
-  ...api,
-  countAndList: (query: QueryTemplate<ToolCall>) => {
-    const scoped = props.virtualMcpId
-      ? virtualMcpCatalogQuery(query, props.virtualMcpId)
-      : serverCatalogQuery(query, props.serverId ?? 0);
-    const items = scoped.whereQuery!.items!;
-    if (props.from)
-      items.push({ field: "startedAt", opr: "gte", value: props.from });
-    if (props.to)
-      items.push({ field: "startedAt", opr: "lt", value: props.to });
-    if (props.errorType)
-      items.push({ field: "errorType", opr: "eq", value: props.errorType });
-    if (props.toolName)
-      items.push({
-        field: "gatewayToolName",
-        opr: "eq",
-        value: props.toolName,
-      });
-    return api.countAndList(scoped);
-  },
-});
+const api = useGatewayClient().resource<ToolCall>(
+  "/tool-call-records",
+  "tool-call-records",
+);
 const tableName = computed(() =>
   props.virtualMcpId
     ? `mcp-virtual-mcp-calls-${props.virtualMcpId}`
     : `mcp-tool-calls-${props.serverId}`,
 );
+watch(
+  tableName,
+  (key) => seedInitialColumnVisibility(key, columns),
+  { immediate: true },
+);
+
+const scopedSource = withScopedSource(api, () => {
+  const filters: Filter[] = [
+    props.virtualMcpId
+      ? { field: "virtualMcpId", op: "eq", value: props.virtualMcpId }
+      : { field: "serverId", op: "eq", value: props.serverId ?? 0 },
+  ];
+  if (props.from)
+    filters.push({ field: "startedAt", op: "gte", value: props.from });
+  if (props.to) filters.push({ field: "startedAt", op: "lt", value: props.to });
+  if (props.errorType)
+    filters.push({ field: "errorType", op: "eq", value: props.errorType });
+  if (props.toolName)
+    filters.push({ field: "gatewayToolName", op: "eq", value: props.toolName });
+  return filters;
+});
+
+function toggleExpand(row: ToolCall) {
+  const tableRow = table.value?.table?.tableApi
+    ?.getRowModel()
+    .rows.find((item) => item.original.id === row.id);
+  tableRow?.toggleExpanded();
+}
+
 useLazyTableRefresh(
   () => props.active,
   () => props.revision,
@@ -56,20 +68,23 @@ useLazyTableRefresh(
 );
 </script>
 <template>
-  <ProTable
-    ref="table"
-    :name="tableName"
-    cn-name="调用记录"
-    class="mcp-call-records h-96 min-w-0 [&>div:last-of-type>div.truncate]:hidden"
-    :toolbar-portal="toolbarTarget"
-    :toolbar-visible="active"
-    :use-api-group="useRecordsApi"
-    :biz-columns="columns"
-    :expand-v-node="(row: ToolCall) => h(ToolCallDetails, { row })"
-    disable-creation
-    disable-row-actions
-    disable-row-selection
-    disable-batch-deletion
-    disable-order-query
-  />
+  <div class="h-96 min-w-0 overflow-hidden">
+    <ProResourceTable
+      ref="table"
+      :settings-key="tableName"
+      title="调用记录"
+      class="mcp-call-records h-full min-w-0"
+      :source="scopedSource"
+      :columns="columns"
+      :fill="true"
+      expandable
+      read-only
+      :filter-choices="filterChoices"
+      @detail="toggleExpand"
+    >
+      <template #expanded="{ row }">
+        <ToolCallDetails :row="row.original" />
+      </template>
+    </ProResourceTable>
+  </div>
 </template>

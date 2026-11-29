@@ -1,38 +1,41 @@
 <script setup lang="ts">
 import { ToolDefinitionModal, ToolTestModal, UBadge } from "#components";
-import type { VColumn, WhereQuery } from "v-nuxt-ui/types";
+import type { DropdownMenuItem } from "@nuxt/ui";
+import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPTool, MCPServer } from "~/types/gateway";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
 
 const route = useRoute();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolDefinitionModal);
 const testModal = useOverlay().create(ToolTestModal);
 const api = useToolsApi();
+const serversApi = useServersApi();
 const servers = ref<MCPServer[]>([]);
-const baseQuery = computed(() =>
-  route.query.server
-    ? ({
-        items: [
-          {
-            field: "serverId",
-            opr: "in",
-            value: [Number(route.query.server)],
-            andOr: "and",
-          },
-        ],
-      } as WhereQuery<MCPTool>)
-    : undefined,
-);
+
+const scopedSource = withScopedSource(api, () => {
+  const id = Number(route.query.server);
+  return Number.isSafeInteger(id) && id > 0
+    ? [{ field: "serverId", op: "eq", value: id }]
+    : [];
+});
+
 watch(
   () => route.query.server,
-  () => table.value?.refresh(),
+  () => {
+    if (table.value) table.value.state.page.value = 1;
+    void table.value?.refresh();
+  },
 );
+
 onMounted(async () => {
-  const { data } = await useServersApi().countAndList({
-    pagination: { pageNum: 0, pageSize: 0 },
-  });
-  servers.value = data.value.data?.list || [];
+  servers.value = await serversApi.listAll().catch(() => []);
 });
+
 const columns: VColumn<MCPTool>[] = [
   {
     accessorKey: "gatewayName",
@@ -106,51 +109,59 @@ const columns: VColumn<MCPTool>[] = [
       ),
   },
 ];
+
+const staticChoices = extractFilterChoices(columns);
+const filterChoices = computed(() => ({
+  ...staticChoices,
+  serverId: servers.value.map((s) => ({ label: s.name, value: s.id })),
+}));
+seedInitialColumnVisibility("mcp-tools", columns);
+
 async function toggle(row: MCPTool) {
-  const { data } = await api.setEnabled(row.id, !row.enabled);
-  if (!data.value.error) await table.value?.refresh();
+  await api.setEnabled(row.id, !row.enabled);
+  await table.value?.refresh();
+}
+const safeToggle = withRowErrorToast(toggle);
+
+function rowMenuItems(row: MCPTool): DropdownMenuItem[] {
+  return [
+    {
+      label: "测试",
+      icon: "i-lucide-play",
+      onSelect: () => void testModal.open({ target: row }),
+    },
+    {
+      label: "查看定义",
+      icon: "i-lucide-code-xml",
+      onSelect: () => void modal.open({ tool: row }),
+    },
+    {
+      label: "切换启用状态",
+      icon: "i-lucide-power",
+      onSelect: () => void safeToggle(row),
+    },
+  ];
 }
 </script>
 
 <template>
-  <ProTablePage
-    ref="table"
-    name="mcp-tools"
-    cn-name="MCP 工具"
-    :use-api-group="useToolsApi"
-    :biz-columns="columns"
-    disable-creation
-    disable-row-update
-    disable-row-copy
-    disable-row-deletion
-    disable-batch-deletion
-    disable-row-diff
-    :extra-where-query-init-values="baseQuery"
-    :extra-where-query-options="[
-      {
-        field: 'serverId',
-        label: '来源服务',
-        type: 'select',
-        items: servers.map((s) => ({ label: s.name, value: s.id })),
-      },
-    ]"
-    :export-excel="{ filename: 'MCP 工具', filenameWithDateTime: true }"
-    :extra-row-actions="[
-      {
-        label: '测试',
-        icon: 'i-lucide-play',
-        fn: (row: MCPTool) => testModal.open({ target: row }),
-      },
-      {
-        label: '查看定义',
-        icon: 'i-lucide-code-xml',
-        fn: (row: MCPTool) => modal.open({ tool: row }),
-      },
-      {
-        label: '切换启用状态',
-        icon: 'i-lucide-power',
-        asyncFn: withRowErrorToast(toggle),
-      },
-    ]"
-  />
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <ProResourceTable
+      ref="table"
+      settings-key="mcp-tools"
+      title="MCP 工具"
+      :source="scopedSource"
+      :columns="columns"
+      :fill="true"
+      read-only
+      :search-fields="['gatewayName', 'name', 'serverName', 'description']"
+      :filter-choices="filterChoices"
+      :row-menu-items="rowMenuItems"
+      @detail="(row) => modal.open({ tool: row })"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+    </ProResourceTable>
+  </div>
 </template>

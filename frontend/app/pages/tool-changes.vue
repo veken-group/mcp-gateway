@@ -1,24 +1,30 @@
 <script setup lang="ts">
 import { ToolChangeDetailModal, UBadge, UButton } from "#components";
-import type { VColumn, QueryTemplate } from "v-nuxt-ui/types";
+import type { VColumn } from "v-nuxt-ui/types";
 import type { ToolCatalogRevision } from "~/types/toolChange";
 import { publicationLabels, mailStatusLabels } from "~/utils/toolChanges";
-import { serverCatalogQuery } from "~/utils/serverCatalogQuery";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
+
 const route = useRoute();
 const table = useTemplateRef("table");
 const modal = useOverlay().create(ToolChangeDetailModal);
-const api = useApi<ToolCatalogRevision>("/tool-changes");
+const api = useGatewayClient().resource<ToolCatalogRevision>(
+  "/tool-changes",
+  "tool-changes",
+);
 const serverId = computed(() => {
   const value = Number(route.query.server);
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 });
-const useChangesApi = () => ({
-  ...api,
-  countAndList: (query: QueryTemplate<ToolCatalogRevision>) =>
-    api.countAndList(
-      serverId.value ? serverCatalogQuery(query, serverId.value) : query,
-    ),
-});
+const scopedSource = withScopedSource(api, () =>
+  serverId.value
+    ? [{ field: "serverId", op: "eq", value: serverId.value }]
+    : [],
+);
 async function inspect(id: number) {
   if (await modal.open({ revisionId: id }).result) await table.value?.refresh();
 }
@@ -26,7 +32,10 @@ onMounted(() => {
   const id = Number(route.query.revision);
   if (Number.isSafeInteger(id) && id > 0) void inspect(id);
 });
-watch(serverId, () => table.value?.refresh());
+watch(serverId, () => {
+  if (table.value) table.value.state.page.value = 1;
+  void table.value?.refresh();
+});
 const columns: VColumn<ToolCatalogRevision>[] = [
   {
     accessorKey: "serverName",
@@ -100,9 +109,11 @@ const columns: VColumn<ToolCatalogRevision>[] = [
     initHide: true,
   },
 ];
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility("mcp-tool-changes", columns);
 </script>
 <template>
-  <div class="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col">
+  <div class="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
     <div
       v-if="serverId"
       class="flex items-center gap-3 border-b border-default px-4 py-2 text-sm"
@@ -115,17 +126,22 @@ const columns: VColumn<ToolCatalogRevision>[] = [
         @click="navigateTo('/tool-changes')"
       />
     </div>
-    <ProTablePage
+    <ProResourceTable
       ref="table"
-      name="mcp-tool-changes"
-      cn-name="工具变更"
-      class="min-h-0 flex-1 [&>div:last-of-type>div.truncate]:hidden"
-      :use-api-group="useChangesApi"
-      :biz-columns="columns"
-      disable-creation
-      disable-row-actions
-      disable-row-selection
-      disable-batch-deletion
-    />
+      settings-key="mcp-tool-changes"
+      title="工具变更"
+      class="min-h-0 flex-1"
+      :source="scopedSource"
+      :columns="columns"
+      :fill="true"
+      read-only
+      :search-fields="['serverName', 'namespace']"
+      :filter-choices="filterChoices"
+      @detail="(row) => inspect(row.id)"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+    </ProResourceTable>
   </div>
 </template>

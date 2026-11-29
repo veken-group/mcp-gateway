@@ -3,7 +3,7 @@ import type { ToolCall } from "~/types/toolCall";
 const props = defineProps<{
   row: Pick<ToolCall, "id" | "status" | "finishedAt">;
 }>();
-const nuxt = useNuxtApp();
+const client = useGatewayClient();
 const record = ref<ToolCall>();
 const loading = ref(true);
 const error = ref("");
@@ -21,12 +21,11 @@ watch(
     loading.value = true;
     error.value = "";
     try {
-      const { data } = await nuxt.runWithContext(() =>
-        useGetFetch<ToolCall>(`/tool-call-records/${props.row.id}`),
+      const data = await client.request<ToolCall>(
+        `/tool-call-records/${props.row.id}`,
       );
       if (cancelled) return;
-      if (data.value.error) error.value = data.value.error.message;
-      else record.value = data.value.data;
+      record.value = data;
     } catch (e) {
       if (!cancelled) error.value = (e as Error).message || "读取详情失败";
     } finally {

@@ -5,8 +5,13 @@ import {
   UBadge,
   UButton,
 } from "#components";
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { VirtualMCP } from "~/types/virtualMcp";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
 
 const table = useTemplateRef("table");
 const modal = useOverlay().create(VirtualMcpSaveModal);
@@ -29,7 +34,6 @@ const columns: VColumn<VirtualMCP>[] = [
       h("span", { class: "font-mono text-xs" }, row.original.slug),
   },
   {
-    // Count columns are filled in by the server after pagination: display only.
     accessorKey: "sourceCount",
     header: "来源数",
     cell: ({ row }) =>
@@ -109,17 +113,20 @@ const columns: VColumn<VirtualMCP>[] = [
     cell: ({ row }) => formatBeijingTime(row.original.createdAt),
   },
 ];
-function invalidate(row: VirtualMCP) {
-  revisions[row.id] = (revisions[row.id] || 0) + 1;
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility("virtual-mcps", columns);
+
+function invalidate(row?: VirtualMCP) {
+  if (row?.id) revisions[row.id] = (revisions[row.id] || 0) + 1;
   return table.value?.refresh();
 }
 async function toggle(row: VirtualMCP) {
-  const { data } = await api.setEnabled(row.id, !row.enabled);
-  if (!data.value.error) await invalidate(row);
+  await api.setEnabled(row.id, !row.enabled);
+  await invalidate(row);
 }
-async function edit(row: VirtualMCP, initialTab?: string) {
+async function edit(row: Partial<VirtualMCP>, initialTab?: string) {
   const saved = await modal.open({ model: row, initialTab }).result;
-  if (saved) await invalidate(row);
+  if (saved) await invalidate(row as VirtualMCP);
   return Boolean(saved);
 }
 async function copyEndpoint(row: VirtualMCP) {
@@ -139,66 +146,63 @@ async function copyEndpoint(row: VirtualMCP) {
     });
   }
 }
+const safeCopyEndpoint = withRowErrorToast(copyEndpoint);
+const safeToggle = withRowErrorToast(toggle);
+function toggleExpand(row: VirtualMCP) {
+  const tableRow = table.value?.table?.tableApi
+    ?.getRowModel()
+    .rows.find((item) => item.original.id === row.id);
+  tableRow?.toggleExpanded();
+}
+function rowMenuItems(row: VirtualMCP): DropdownMenuItem[] {
+  return [
+    {
+      label: "搜索配置",
+      icon: "i-lucide-search",
+      onSelect: () => void edit(row, "entry"),
+    },
+    {
+      label: "复制入口地址",
+      icon: "i-lucide-link",
+      onSelect: () => void safeCopyEndpoint(row),
+    },
+    {
+      label: "切换启用状态",
+      icon: "i-lucide-power",
+      onSelect: () => void safeToggle(row),
+    },
+  ];
+}
 </script>
 
 <template>
-  <ProTablePage
-    ref="table"
-    class="virtual-mcp-page"
-    name="virtual-mcps"
-    cn-name="虚拟 MCP"
-    :use-api-group="useVirtualMcpApi"
-    :biz-columns="columns"
-    expandable
-    :expand-v-node="
-      (row: VirtualMCP) =>
-        h(VirtualMcpDetails, {
-          virtualMcp: row,
-          revision: revisions[row.id] || 0,
-        })
-    "
-    :disable-row-copy="true"
-    :disable-row-diff="true"
-    :display-fn-in-delete-modal="(row: VirtualMCP) => row.name"
-    :export-excel="{ filename: '虚拟 MCP', filenameWithDateTime: true }"
-    :extra-order-query-options="[
-      { field: 'createdAt', label: '创建时间', defaultOpr: 'desc' },
-    ]"
-    :extra-row-actions="[
-      {
-        label: '搜索配置',
-        icon: 'i-lucide-search',
-        asyncFn: async (row: VirtualMCP) => { await edit(row, 'entry'); },
-      },
-      {
-        label: '复制入口地址',
-        icon: 'i-lucide-link',
-        asyncFn: withRowErrorToast(copyEndpoint),
-      },
-      {
-        label: '切换启用状态',
-        icon: 'i-lucide-power',
-        asyncFn: withRowErrorToast(toggle),
-      },
-    ]"
-    @edit-row-from-modal="edit"
-  />
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <ProResourceTable
+      ref="table"
+      class="virtual-mcp-page"
+      settings-key="virtual-mcps"
+      title="虚拟 MCP"
+      :source="api"
+      :columns="columns"
+      :fill="true"
+      expandable
+      :search-fields="['name', 'slug', 'description']"
+      :filter-choices="filterChoices"
+      :display-fn-in-delete-modal="(row: VirtualMCP) => row.name"
+      :row-menu-items="rowMenuItems"
+      @create="edit({})"
+      @edit="edit"
+      @detail="toggleExpand"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+      <template #expanded="{ row }">
+        <VirtualMcpDetails
+          :virtual-mcp="row.original"
+          :revision="revisions[row.original.id] || 0"
+        />
+      </template>
+    </ProResourceTable>
+  </div>
 </template>
-
-<style scoped>
-/* Size the expansion against the visible table viewport, including during horizontal scroll. */
-.virtual-mcp-page :deep([id^="v-table-portal-"]) {
-  container-type: inline-size;
-}
-.virtual-mcp-page :deep(td:has(> .sticky > [role="expand-row"])) {
-  padding: 0;
-  vertical-align: top;
-  transition: none;
-}
-.virtual-mcp-page :deep(.sticky:has(> [role="expand-row"])) {
-  inset-inline: 0;
-  inset-block: auto;
-  width: 100cqw !important;
-  padding: 16px;
-}
-</style>

@@ -4,8 +4,9 @@ import type {
   AnalysisResult,
 } from "~/types/analysis";
 import { beijingInput } from "~/utils/analysis/format";
+import { useGatewayClient } from "~/composables/useGatewayClient";
 export function useAnalysis() {
-  const nuxt = useNuxtApp();
+  const client = useGatewayClient();
   const preset = ref("24h");
   const serverIds = ref<number[]>([]);
   const toolName = ref("*");
@@ -42,11 +43,7 @@ export function useAnalysis() {
   });
   async function loadOptions() {
     try {
-      const { data: response } = await nuxt.runWithContext(() =>
-        useGetFetch<AnalysisOptions>("/analysis/options"),
-      );
-      if (response.value.error) throw new Error(response.value.error.message);
-      options.value = response.value.data;
+      options.value = await client.request<AnalysisOptions>("/analysis/options");
       optionError.value = "";
     } catch (e) {
       optionError.value = (e as Error).message || "筛选选项读取失败";
@@ -90,11 +87,12 @@ export function useAnalysis() {
         bucketSeconds: bucketSeconds.value,
         compare: compare.value,
       };
-      const { data: response } = await nuxt.runWithContext(() =>
-        usePostFetch<AnalysisResult>("/analysis", query),
+      const result = await client.request<AnalysisResult>(
+        "/analysis",
+        "POST",
+        query,
       );
-      if (response.value.error) throw new Error(response.value.error.message);
-      if (request === sequence) data.value = response.value.data;
+      if (request === sequence) data.value = result;
     } catch (e) {
       if (request === sequence)
         error.value = (e as Error).message || "分析请求失败";

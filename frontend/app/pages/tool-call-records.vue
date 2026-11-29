@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { ToolCallDetails } from "#components";
-import type { QueryTemplate } from "v-nuxt-ui/types";
+import type { Filter } from "v-nuxt-ui/infra";
 import type { ToolCall } from "~/types/toolCall";
 import { useToolCallColumns } from "~/composables/toolCall/useToolCallColumns";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
 import {
-  serverCatalogQuery,
-  virtualMcpCatalogQuery,
-} from "~/utils/serverCatalogQuery";
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
+
 const route = useRoute();
+const table = useTemplateRef("table");
 const columns = useToolCallColumns({ includeServer: true, includeEntry: true });
-const api = useApi<ToolCall>("/tool-call-records");
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility("mcp-tool-call-records", columns);
+
+const api = useGatewayClient().resource<ToolCall>(
+  "/tool-call-records",
+  "tool-call-records",
+);
 function text(value: unknown) {
   return typeof value === "string" ? value : "";
 }
@@ -31,36 +40,30 @@ const scope = computed(() => ({
   to: date(route.query.to),
 }));
 const scoped = computed(() => Object.values(scope.value).some(Boolean));
-const useRecordsApi = () => ({
-  ...api,
-  countAndList: (query: QueryTemplate<ToolCall>) => {
-    const s = scope.value;
-    if (!scoped.value) return api.countAndList(query);
-    const q: QueryTemplate<ToolCall> = s.virtualMcp
-      ? virtualMcpCatalogQuery(query, s.virtualMcp)
-      : s.server
-        ? serverCatalogQuery(query, s.server)
-        : {
-            pagination: query.pagination,
-            orderQuery: query.orderQuery,
-            whereQuery: {
-              items: [],
-              groups: query.whereQuery
-                ? [{ ...query.whereQuery, andOr: "and" as const }]
-                : [],
-            },
-          };
-    const items = q.whereQuery!.items!;
-    if (s.from) items.push({ field: "startedAt", opr: "gte", value: s.from });
-    if (s.to) items.push({ field: "startedAt", opr: "lt", value: s.to });
-    if (s.tool)
-      items.push({ field: "gatewayToolName", opr: "eq", value: s.tool });
-    return api.countAndList(q);
-  },
+
+const scopedSource = withScopedSource(api, () => {
+  const s = scope.value;
+  const filters: Filter[] = [];
+  if (s.virtualMcp) {
+    filters.push({ field: "virtualMcpId", op: "eq", value: s.virtualMcp });
+  } else if (s.server) {
+    filters.push({ field: "serverId", op: "eq", value: s.server });
+  }
+  if (s.from) filters.push({ field: "startedAt", op: "gte", value: s.from });
+  if (s.to) filters.push({ field: "startedAt", op: "lt", value: s.to });
+  if (s.tool) filters.push({ field: "gatewayToolName", op: "eq", value: s.tool });
+  return filters;
 });
+
+function toggleExpand(row: ToolCall) {
+  const tableRow = table.value?.table?.tableApi
+    ?.getRowModel()
+    .rows.find((item) => item.original.id === row.id);
+  tableRow?.toggleExpanded();
+}
 </script>
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
     <div
       v-if="scoped"
       class="flex flex-wrap items-center gap-2 border-b border-default px-4 py-2"
@@ -96,20 +99,33 @@ const useRecordsApi = () => ({
         class="ml-auto"
       />
     </div>
-    <ProTablePage
+    <ProResourceTable
+      ref="table"
       :key="route.fullPath"
-      name="mcp-tool-call-records"
-      cn-name="调用记录"
-      class="mcp-call-records min-h-0 flex-1 [&>div:last-of-type>div.truncate]:hidden"
-      :use-api-group="useRecordsApi"
-      :biz-columns="columns"
+      settings-key="mcp-tool-call-records"
+      title="调用记录"
+      class="mcp-call-records min-h-0 flex-1"
+      :source="scopedSource"
+      :columns="columns"
+      :fill="true"
       expandable
-      :expand-v-node="(row: ToolCall) => h(ToolCallDetails, { row })"
-      disable-creation
-      disable-row-actions
-      disable-row-selection
-      disable-batch-deletion
-      :export-excel="{ filename: '工具调用记录', filenameWithDateTime: true }"
-    />
+      read-only
+      :search-fields="[
+        'gatewayToolName',
+        'serverName',
+        'virtualMcpName',
+        'callId',
+        'traceId',
+      ]"
+      :filter-choices="filterChoices"
+      @detail="toggleExpand"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+      <template #expanded="{ row }">
+        <ToolCallDetails :row="row.original" />
+      </template>
+    </ProResourceTable>
   </div>
 </template>

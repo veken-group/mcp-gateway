@@ -8,9 +8,14 @@ import {
   HealthBadge,
   ToolChangeDetailModal,
 } from "#components";
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { MCPServer } from "~/types/gateway";
 import { useServerActions } from "~/composables/server/useServerActions";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
 
 const actions = useServerActions();
 const table = useTemplateRef("table");
@@ -203,6 +208,9 @@ const columns: VColumn<MCPServer>[] = [
         : "—",
   },
 ];
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility("mcp-servers", columns);
+
 async function invalidate(row: MCPServer) {
   toolRevisions[row.id] = (toolRevisions[row.id] || 0) + 1;
   await table.value?.refresh();
@@ -216,80 +224,79 @@ async function checkHealth(row: MCPServer) {
   await invalidate(row);
 }
 async function toggle(row: MCPServer) {
-  const { data } = await api.setEnabled(row.id, !row.enabled);
-  if (!data.value.error) await table.value?.refresh();
+  await api.setEnabled(row.id, !row.enabled);
+  await table.value?.refresh();
+}
+const safeCheckHealth = withRowErrorToast(checkHealth);
+const safeSync = withRowErrorToast(sync);
+const safeToggle = withRowErrorToast(toggle);
+
+async function openModal(model: Partial<MCPServer>, initialTab?: string) {
+  if (await modal.open({ model, initialTab }).result) {
+    await table.value?.refresh();
+  }
+}
+function toggleExpand(row: MCPServer) {
+  const tableRow = table.value?.table?.tableApi
+    ?.getRowModel()
+    .rows.find((item) => item.original.id === row.id);
+  tableRow?.toggleExpanded();
+}
+function rowMenuItems(row: MCPServer): DropdownMenuItem[] {
+  return [
+    {
+      label: "搜索配置",
+      icon: "i-lucide-search",
+      onSelect: () => void openModal(row, "entry"),
+    },
+    {
+      label: "健康检查",
+      icon: "i-lucide-heart-pulse",
+      onSelect: () => void safeCheckHealth(row),
+    },
+    {
+      label: "同步工具",
+      icon: "i-lucide-arrow-right-left",
+      onSelect: () => void safeSync(row),
+    },
+    {
+      label: "切换启用状态",
+      icon: "i-lucide-power",
+      onSelect: () => void safeToggle(row),
+    },
+  ];
 }
 </script>
 
 <template>
-  <ProTablePage
-    ref="table"
-    class="mcp-server-page"
-    name="mcp-servers"
-    cn-name="MCP Server"
-    :use-api-group="useServersApi"
-    :biz-columns="columns"
-    expandable
-    :expand-v-node="
-      (row: MCPServer) =>
-        h(ServerDetails, {
-          server: row,
-          revision: toolRevisions[row.id] || 0,
-          onChanged: () => table?.refresh(),
-        })
-    "
-    :disable-row-copy="true"
-    :disable-row-diff="true"
-    :display-fn-in-delete-modal="(row: MCPServer) => row.name"
-    :export-excel="{ filename: 'MCP Server', filenameWithDateTime: true }"
-    :extra-order-query-options="[
-      { field: 'createdAt', label: '创建时间', defaultOpr: 'desc' },
-    ]"
-    :extra-row-actions="[
-      {
-        label: '搜索配置',
-        icon: 'i-lucide-search',
-        fn: async (row: MCPServer) => {
-          if (await modal.open({ model: row, initialTab: 'entry' }).result)
-            await table?.refresh();
-        },
-      },
-      {
-        label: '健康检查',
-        icon: 'i-lucide-heart-pulse',
-        asyncFn: withRowErrorToast(checkHealth),
-      },
-      {
-        label: '同步工具',
-        icon: 'i-lucide-arrow-right-left',
-        asyncFn: withRowErrorToast(sync),
-      },
-      {
-        label: '切换启用状态',
-        icon: 'i-lucide-power',
-        asyncFn: withRowErrorToast(toggle),
-      },
-    ]"
-    @edit-row-from-modal="
-      async (row: MCPServer) => await modal.open({ model: row }).result
-    "
-  />
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <ProResourceTable
+      ref="table"
+      class="mcp-server-page"
+      settings-key="mcp-servers"
+      title="MCP Server"
+      :source="api"
+      :columns="columns"
+      :fill="true"
+      expandable
+      :search-fields="['name', 'namespace', 'url', 'description']"
+      :filter-choices="filterChoices"
+      :display-fn-in-delete-modal="(row: MCPServer) => row.name"
+      :row-menu-items="rowMenuItems"
+      @create="openModal({})"
+      @edit="(row) => openModal(row)"
+      @detail="toggleExpand"
+    >
+      <template #toolbar-start>
+        <ProLayoutButtonCollapse />
+      </template>
+      <template #expanded="{ row }">
+        <ServerDetails
+          :server="row.original"
+          :revision="toolRevisions[row.original.id] || 0"
+          @changed="table?.refresh()"
+        />
+      </template>
+    </ProResourceTable>
+  </div>
 </template>
-
-<style scoped>
-/* Size the expansion against the visible table viewport, including during horizontal scroll. */
-.mcp-server-page :deep([id^="v-table-portal-"]) {
-  container-type: inline-size;
-}
-.mcp-server-page :deep(td:has(> .sticky > [role="expand-row"])) {
-  padding: 0;
-  vertical-align: top;
-  transition: none;
-}
-.mcp-server-page :deep(.sticky:has(> [role="expand-row"])) {
-  inset-inline: 0;
-  inset-block: auto;
-  width: 100cqw !important;
-  padding: 16px;
-}
-</style>

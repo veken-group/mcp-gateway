@@ -15,7 +15,7 @@ const props = defineProps<{
 const savedScope = ref("");
 const recipientDraft = ref<string[]>();
 const request = useMonitorClient();
-const api = useNuxtApp().$api;
+const client = useGatewayClient();
 const data = ref<NotificationSettings>();
 const policy = ref<NotificationPolicy>();
 const persisted = ref<NotificationPolicy>();
@@ -311,27 +311,19 @@ async function save(scopeOverride?: string, keys?: PolicyKey[]) {
     for (const key of keys)
       Object.assign(submitted, { [key]: policy.value[key] ?? null });
   try {
-    const result = await api<{
-      success: boolean;
-      message?: string;
-      data: NotificationSettings;
-    }>(`/notifications/settings?scope=${encodeURIComponent(scope)}`, {
-      method: "PUT",
-      body: {
+    const saved = await client.request<NotificationSettings>(
+      `/notifications/settings?scope=${encodeURIComponent(scope)}`,
+      "PUT",
+      {
         version: props.draft && !savedScope.value ? 0 : data.value.version,
         policy: submitted,
       },
-      retry: 0,
-      onResponse({ response }) {
-        if (response.status >= 400 || !response._data?.success)
-          throw new Error(response._data?.message || "保存失败");
-      },
-    });
+    );
     if (seq !== sequence) throw new Error("通知配置范围已变化，请重试");
     savedScope.value = scope;
-    data.value = result.data;
+    data.value = saved;
     const updated = copyPolicy(
-      local.value ? result.data.policy : result.data.effective,
+      local.value ? saved.policy : saved.effective,
     );
     persisted.value = updated;
     if (!keys || keys.includes('recipients')) recipientDraft.value = undefined;
@@ -409,7 +401,7 @@ onBeforeUnmount(() => {
             <fieldset :disabled="fieldDisabled('recipients')" class="min-w-0 w-full"
               :class="fieldDisabled('recipients') ? 'opacity-60' : undefined"
               aria-label="邮件收件人">
-              <ProFormFieldDynamicInput v-model="recipientInputs" :disabled="fieldDisabled('recipients')" />
+              <DynamicStringList v-model="recipientInputs" :disabled="fieldDisabled('recipients')" />
             </fieldset>
             <div
               v-if="!embedded && fieldDirty('recipients')"

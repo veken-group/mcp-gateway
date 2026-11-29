@@ -6,50 +6,40 @@ import {
   UButton,
   ToolTestModal,
 } from "#components";
-import type { QueryTemplate, VColumn, TableSettings } from "v-nuxt-ui/types";
+import type { Filter } from "v-nuxt-ui/infra";
+import type { VColumn } from "v-nuxt-ui/types";
 import type { VirtualMCP, VirtualMCPTool } from "~/types/virtualMcp";
+import { withScopedSource } from "~/utils/serverCatalogQuery";
+import {
+  extractFilterChoices,
+  seedInitialColumnVisibility,
+} from "~/utils/resourceTable";
 
 const props = withDefaults(
   defineProps<{
     virtualMcp: VirtualMCP;
     revision: number;
-    toolbarTarget: string;
+    toolbarTarget?: string;
     active?: boolean;
   }>(),
   { active: true },
 );
 const table = useTemplateRef("table");
 const testModal = useOverlay().create(ToolTestModal);
-// Tools are read-only here: they come from the entry's source Servers.
 const api = useVirtualMcpToolsApi(props.virtualMcp.id);
-const toolbarReady = ref(false);
-onMounted(() => (toolbarReady.value = true));
 const search = ref("");
 const searchQuery = refDebounced(search, 300);
-const localToolbarId = `virtual-tools-${useId().replace(/[^A-Za-z0-9_-]/g, "-")}`;
-const useToolsApi = () => ({
-  ...api,
-  countAndList: (query: QueryTemplate<VirtualMCPTool>) => {
-    const scoped = {
-      ...query,
-      whereQuery: {
-        items: searchQuery.value.trim()
-          ? [
-              {
-                field: "gatewayName",
-                opr: "like" as const,
-                value: searchQuery.value.trim(),
-              },
-            ]
-          : [],
-        groups: query.whereQuery
-          ? [{ ...query.whereQuery, andOr: "and" as const }]
-          : [],
-      },
-    };
-    return api.countAndList(scoped);
-  },
+const tableName = `mcp-virtual-mcp-tools-${props.virtualMcp.id}`;
+
+const scopedSource = withScopedSource(api, () => {
+  const filters: Filter[] = [];
+  const keyword = searchQuery.value.trim();
+  if (keyword) {
+    filters.push({ field: "gatewayName", op: "contains", value: keyword });
+  }
+  return filters;
 });
+
 const columns: VColumn<VirtualMCPTool>[] = [
   {
     accessorKey: "gatewayName",
@@ -142,7 +132,7 @@ const columns: VColumn<VirtualMCPTool>[] = [
       ),
   },
   {
-    accessorKey: "test",
+    id: "test",
     header: "测试",
     cell: ({ row }) =>
       h(UButton, {
@@ -158,29 +148,10 @@ const columns: VColumn<VirtualMCPTool>[] = [
       }),
   },
 ];
-// Tables created before testing existed have a persisted column whitelist.
-const settings = useLocalStorage<TableSettings<VirtualMCPTool> | null>(
-  `mcp-virtual-mcp-tools-${props.virtualMcp.id}-table-settings`,
-  null,
-  { serializer: { read: JSON.parse, write: JSON.stringify } },
-);
-if (settings.value?.columns) {
-  const stored = settings.value.columns;
-  const testColumn = stored.find((column) => column.accessorKey === "test");
-  if (!testColumn || !testColumn.checked)
-    settings.value = {
-      ...settings.value,
-      columns: [
-        ...stored.filter((column) => column.accessorKey !== "test"),
-        {
-          ...testColumn,
-          accessorKey: "test",
-          checked: true,
-          fixed: "unfixed" as const,
-        },
-      ],
-    };
-}
+
+const filterChoices = extractFilterChoices(columns);
+seedInitialColumnVisibility(tableName, columns);
+
 useLazyTableRefresh(
   () => props.active,
   () => [
@@ -189,11 +160,10 @@ useLazyTableRefresh(
     props.revision,
     searchQuery.value,
   ],
-  // ProTable forwards to fetchList(fromStart); its published ref type omits the argument.
-  () =>
-    (table.value?.refresh as ((fromStart: boolean) => unknown) | undefined)?.(
-      true,
-    ),
+  () => {
+    if (table.value) table.value.state.page.value = 1;
+    void table.value?.refresh();
+  },
 );
 </script>
 
@@ -201,9 +171,9 @@ useLazyTableRefresh(
   <div class="monitor-catalog">
     <section
       :aria-label="`${virtualMcp.name} 的工具`"
-      class="monitor-section-card catalog-card"
+      class="monitor-section-card catalog-card flex h-[30rem] flex-col overflow-hidden"
     >
-      <header class="monitor-section-heading catalog-heading">
+      <header class="monitor-section-heading catalog-heading shrink-0">
         <h4>
           <span class="stat-icon"><UIcon name="i-lucide-wrench" /></span
           >入口工具<UBadge
@@ -222,7 +192,6 @@ useLazyTableRefresh(
             size="xs"
             class="catalog-search"
           />
-          <div :id="localToolbarId" class="catalog-table-actions" />
         </div>
       </header>
       <UAlert
@@ -232,7 +201,7 @@ useLazyTableRefresh(
         icon="i-lucide-circle-pause"
         color="warning"
         variant="soft"
-        :ui="{ root: 'rounded-none' }"
+        :ui="{ root: 'rounded-none shrink-0' }"
       />
       <UAlert
         v-if="virtualMcp.invalidCount > 0"
@@ -241,24 +210,21 @@ useLazyTableRefresh(
         icon="i-lucide-triangle-alert"
         color="warning"
         variant="soft"
-        :ui="{ root: 'rounded-none' }"
+        :ui="{ root: 'rounded-none shrink-0' }"
       />
-      <ProTable
-        ref="table"
-        :name="`mcp-virtual-mcp-tools-${virtualMcp.id}`"
-        cn-name="入口工具"
-        class="catalog-table h-[26rem] min-w-0 [&>div:last-of-type>div.truncate]:hidden"
-        :toolbar-portal="`#${localToolbarId}`"
-        :toolbar-visible="active && toolbarReady"
-        :use-api-group="useToolsApi"
-        :biz-columns="columns"
-        disable-creation
-        disable-row-actions
-        disable-row-selection
-        disable-batch-deletion
-        disable-order-query
-        disable-settings
-      />
+      <div class="min-h-0 flex-1 overflow-hidden">
+        <ProResourceTable
+          ref="table"
+          :settings-key="tableName"
+          title="入口工具"
+          class="catalog-table h-full min-w-0"
+          :source="scopedSource"
+          :columns="columns"
+          :fill="true"
+          read-only
+          :filter-choices="filterChoices"
+        />
+      </div>
     </section>
   </div>
 </template>

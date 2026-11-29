@@ -3,7 +3,7 @@ import * as z from "zod";
 import { serverConfigurationTabs } from "~/constants/serverTabs";
 import {
   ServerHeadersInput,
-  ProFormSaveModalTemplateConfirmUpdateModal,
+  ConfirmUpdateModal,
 } from "#components";
 import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type { SearchEntry } from "~/types/toolSearch";
@@ -75,9 +75,7 @@ function clearTestSuccess() {
 }
 watch([() => newValues.value.url, headersText, clearHeaders], clearTestSuccess);
 const submitting = ref(false);
-const confirmModal = useOverlay().create(
-  ProFormSaveModalTemplateConfirmUpdateModal,
-);
+const confirmModal = useOverlay().create(ConfirmUpdateModal);
 const action = computed(() =>
   savedServer.value?.id || props.model.id ? "更新" : "创建",
 );
@@ -303,7 +301,7 @@ async function test() {
   try {
     testing.value = true;
     const connection = payload();
-    const { data } = await useServersApi().test({
+    const result = await useServersApi().test({
       id: connection.id,
       name: "连接测试",
       namespace: "connection-test",
@@ -312,11 +310,7 @@ async function test() {
         ? {}
         : { headers: connection.headers }),
     });
-    if (data.value.error) {
-      error.value = data.value.error.message;
-      return;
-    }
-    testDetails.value = `发现 ${data.value.data.toolCount} 个工具 · MCP ${data.value.data.protocolVersion}`;
+    testDetails.value = `发现 ${result.toolCount} 个工具 · MCP ${result.protocolVersion}`;
     testSucceeded.value = true;
     resetTestSuccess();
   } catch (e) {
@@ -376,14 +370,9 @@ async function submit() {
   try {
     const command = payload();
     const api = useServersApi();
-    const { data } = await (command.id
-      ? api.update(command as unknown as MCPServer)
-      : api.create(command as unknown as MCPServer));
-    if (data.value.error) {
-      error.value = data.value.error.message;
-      return false;
-    }
-    const server = data.value.data;
+    const server = await (command.id
+      ? api.updateServer(command)
+      : api.createServer(command));
     savedServer.value = server;
     Object.assign(newValues.value, { id: server.id, version: server.version, toolModeVersion: server.toolModeVersion, mcpPath: server.mcpPath });
     try {
