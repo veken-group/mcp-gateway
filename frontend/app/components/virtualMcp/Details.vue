@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useExpansionWidth } from "~/composables/monitor/useExpansionWidth";
 const expansion = useTemplateRef<HTMLElement>("expansion");
-const expansionWidth = useExpansionWidth(expansion);
+useExpansionWidth(expansion);
 import { useMonitorClient } from "~/composables/monitor/useMonitorClient";
 const monitorRequest = useMonitorClient();
 import type { VirtualMCP, VirtualMCPDetail } from "~/types/virtualMcp";
@@ -76,9 +76,6 @@ const items = computed(() => [
 <template>
   <div
     ref="expansion"
-    :style="{
-      maxWidth: expansionWidth == null ? undefined : `${expansionWidth}px`,
-    }"
     class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
     <ContentTabs

@@ -139,10 +139,10 @@ const overflowSelection = computed(() => navigationItems.value.slice(visibleCoun
             :items="navigationItems.slice(0, visibleCount)"
             variant="pill"
             highlight
-            :class="compact ? 'shrink-0' : '-mb-px shrink-0'"
+            class="-mb-px shrink-0"
             :ui="compact ? compactMenuUi : defaultMenuUi"
           />
-          <div v-if="overflowItems.length" :class="[moreUi.list(), moreUi.item(), compact ? '' : '-mb-px']" class="shrink-0">
+          <div v-if="overflowItems.length" :class="[moreUi.list(), moreUi.item()]" class="-mb-px shrink-0">
             <UDropdownMenu :items="overflowItems" :content="{ align: 'end' }">
               <button type="button"
                 :aria-label="overflowSelection ? `更多页签，当前：${overflowSelection.label}` : '更多页签'"
@@ -168,7 +168,7 @@ const overflowSelection = computed(() => navigationItems.value.slice(visibleCoun
         :items="navigationItems"
         variant="pill"
         highlight
-        :class="compact ? 'min-w-0 overflow-x-auto' : '-mx-2.5 -mb-px min-w-0 overflow-x-auto'"
+        :class="compact ? '-mb-px min-w-0 overflow-x-auto' : '-mx-2.5 -mb-px min-w-0 overflow-x-auto'"
         :ui="compact ? compactMenuUi : undefined"
       />
       <slot name="list-trailing" />

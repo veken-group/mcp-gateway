@@ -221,6 +221,11 @@ func (s *catalogSchema) permission(resource string, mutable bool) *ResourcePermi
 var (
 	serverSchema = describeCatalog[model.ServerRow](catalogSchemaOptions{
 		NonQueryFields: []string{"protection"},
+		EnumFields: map[string][]string{
+			"publishMode":  {"auto", "manual"},
+			"status":       {"healthy", "error", "pending"},
+			"healthStatus": {"unknown", "healthy", "degraded", "unhealthy"},
+		},
 	})
 	toolSchema = describeCatalog[model.ToolRow](catalogSchemaOptions{
 		NonQueryFields: []string{"definition"},
@@ -234,10 +239,31 @@ var (
 	toolChangeSchema = describeCatalog[model.ToolCatalogRevision](catalogSchemaOptions{
 		OmitFields:     []string{"snapshot", "changes", "notificationNextAt", "notificationPublished"},
 		NonQueryFields: []string{},
+		EnumFields: map[string][]string{
+			"status":             {"pending", "published", "superseded"},
+			"notificationStatus": {"skipped", "unchanged", "disabled", "queued", "sending", "sent", "failed"},
+		},
 	})
-	toolCallSchema = describeCatalog[model.ToolCallRow](catalogSchemaOptions{})
-	syncRecordSchema = describeCatalog[model.ToolSyncRecord](catalogSchemaOptions{})
-	healthEventSchema = describeCatalog[model.ServerHealthEvent](catalogSchemaOptions{})
+	toolCallSchema = describeCatalog[model.ToolCallRow](catalogSchemaOptions{
+		EnumFields: map[string][]string{
+			"status": {"rejected", "running", "success", "tool_error", "gateway_error", "timeout", "cancelled", "interrupted", "input_required"},
+			"phase":  {"validate", "queue", "connect", "execute"},
+		},
+	})
+	syncRecordSchema = describeCatalog[model.ToolSyncRecord](catalogSchemaOptions{
+		EnumFields: map[string][]string{
+			"trigger": {"create", "update", "manual", "scheduled"},
+			"status":  {"running", "success", "error", "cancelled", "interrupted"},
+		},
+	})
+	healthEventSchema = describeCatalog[model.ServerHealthEvent](catalogSchemaOptions{
+		EnumFields: map[string][]string{
+			"eventType":    {"check", "initial_result", "degraded", "unhealthy", "recovered", "config_reset", "monitor_paused", "monitor_resumed"},
+			"source":       {"manual", "scheduled", "sync", "config"},
+			"checkOutcome": {"success", "failure"},
+			"toStatus":     {"unknown", "healthy", "degraded", "unhealthy"},
+		},
+	})
 	notificationSchema = describeCatalog[model.Notification](catalogSchemaOptions{
 		OmitFields:     []string{"dedupeKey", "nextAt"},
 		NonQueryFields: []string{"recipients"},

@@ -2,7 +2,7 @@
 import { customCallProtectionFields } from "~/constants/callProtection";
 import { useExpansionWidth } from "~/composables/monitor/useExpansionWidth";
 const expansion = useTemplateRef<HTMLElement>("expansion");
-const expansionWidth = useExpansionWidth(expansion);
+useExpansionWidth(expansion);
 import type { MCPServer } from "~/types/gateway";
 import { useServerActions } from "~/composables/server/useServerActions";
 const props = defineProps<{ server: MCPServer; revision: number }>();
@@ -71,9 +71,6 @@ const items = computed(() => [
 <template>
   <div
     ref="expansion"
-    :style="{
-      maxWidth: expansionWidth == null ? undefined : `${expansionWidth}px`,
-    }"
     class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
     <ContentTabs

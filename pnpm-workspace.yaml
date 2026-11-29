@@ -3,7 +3,7 @@ packages:
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # Explicitly requested internal release; retain the waiting period for other packages.
-  - v-nuxt-ui@0.4.0
+  - v-nuxt-ui@0.4.0 || 0.4.1
 allowBuilds:
   esbuild: true
   "@parcel/watcher": true
