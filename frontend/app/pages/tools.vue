@@ -160,7 +160,9 @@ function rowMenuItems(row: MCPTool): DropdownMenuItem[] {
       @detail="(row) => modal.open({ tool: row })"
     >
       <template #toolbar-start>
-        <ProLayoutButtonCollapse />
+        <div class="flex w-4 shrink-0 justify-center">
+          <ProLayoutButtonCollapse class="shrink-0" />
+        </div>
       </template>
     </ProResourceTable>
   </div>

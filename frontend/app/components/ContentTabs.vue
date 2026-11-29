@@ -16,6 +16,7 @@ const props = withDefaults(
     stickyNav?: boolean;
     hideNav?: boolean;
     overflowMenu?: boolean;
+    compact?: boolean;
   }>(),
   { unmountOnHide: true, content: true, navClass: "", contentClass: "", overflowMenu: true },
 );
@@ -75,6 +76,15 @@ const navigationItems = computed<NavigationMenuItem[]>(() =>
     onSelect: () => { selected.value = item.value ?? String(index); },
   })),
 );
+const defaultMenuUi = { linkLabel: "whitespace-nowrap overflow-visible", item: "shrink-0" };
+const compactMenuUi = {
+  root: "py-1",
+  item: "py-0 shrink-0",
+  list: "gap-0",
+  link: "h-7 gap-1 px-2 py-1 text-xs after:-bottom-1",
+  linkLeadingIcon: "size-3.5",
+  linkLabel: "whitespace-nowrap overflow-visible",
+};
 const appConfig = useAppConfig();
 // The dropdown trigger uses the very same theme slots as a native navigation item.
 const moreUi = computed(() => tv({ extend: navigationTheme, ...appConfig.ui?.navigationMenu })({
@@ -115,28 +125,29 @@ const overflowSelection = computed(() => navigationItems.value.slice(visibleCoun
     <div
       v-if="!hideNav"
       :class="[
-        'flex min-w-0 w-full shrink-0 items-center justify-between border-b border-default',
+        'flex min-w-0 w-full shrink-0 items-center justify-between',
+        compact ? 'rounded-md border border-default bg-muted px-2' : 'border-b border-default',
         stickyNav ? 'sticky top-0 z-10 bg-default' : '',
-        navClass || 'px-2.5',
+        compact ? navClass : (navClass || 'px-2.5'),
       ]"
     >
       <slot name="list-leading" />
       <template v-if="overflowMenu">
-        <div ref="overflowArea" class="-mx-2.5 flex min-w-0 flex-1 items-center gap-1">
+        <div ref="overflowArea" :class="compact ? 'flex min-w-0 flex-1 items-center gap-1' : '-mx-2.5 flex min-w-0 flex-1 items-center gap-1'">
           <UNavigationMenu
             v-if="visibleCount"
             :items="navigationItems.slice(0, visibleCount)"
             variant="pill"
             highlight
-            class="-mb-px shrink-0"
-            :ui="{ linkLabel: 'whitespace-nowrap overflow-visible', item: 'shrink-0' }"
+            :class="compact ? 'shrink-0' : '-mb-px shrink-0'"
+            :ui="compact ? compactMenuUi : defaultMenuUi"
           />
-          <div v-if="overflowItems.length" :class="[moreUi.list(), moreUi.item()]" class="-mb-px shrink-0">
+          <div v-if="overflowItems.length" :class="[moreUi.list(), moreUi.item(), compact ? '' : '-mb-px']" class="shrink-0">
             <UDropdownMenu :items="overflowItems" :content="{ align: 'end' }">
               <button type="button"
                 :aria-label="overflowSelection ? `更多页签，当前：${overflowSelection.label}` : '更多页签'"
-                :class="moreUi.link({ active: !!overflowSelection, disabled: false, level: true })">
-                <UIcon name="i-lucide-ellipsis" :class="moreUi.linkLeadingIcon({ active: !!overflowSelection, disabled: false, level: true })" />
+                :class="[moreUi.link({ active: !!overflowSelection, disabled: false, level: true }), compact ? 'h-7 gap-1 px-2 py-1 text-xs' : '']">
+                <UIcon name="i-lucide-ellipsis" :class="[moreUi.linkLeadingIcon({ active: !!overflowSelection, disabled: false, level: true }), compact ? 'size-3.5' : '']" />
                 <span :class="moreUi.linkLabel()">更多</span>
               </button>
             </UDropdownMenu>
@@ -144,11 +155,11 @@ const overflowSelection = computed(() => navigationItems.value.slice(visibleCoun
         </div>
         <div ref="measurement" aria-hidden="true" inert class="invisible fixed -left-[10000px] top-0 flex w-max pointer-events-none">
           <UNavigationMenu :items="navigationItems" variant="pill" highlight class="w-max"
-            :ui="{ linkLabel: 'whitespace-nowrap overflow-visible', item: 'shrink-0' }" />
+            :ui="compact ? compactMenuUi : defaultMenuUi" />
         </div>
         <div ref="menuMeasurement" aria-hidden="true" inert class="invisible fixed -left-[10000px] top-0 w-max pointer-events-none">
-          <button type="button" :class="moreUi.link({ active: false, disabled: false, level: true })">
-            <UIcon name="i-lucide-ellipsis" :class="moreUi.linkLeadingIcon({ active: false, disabled: false, level: true })" />
+          <button type="button" :class="[moreUi.link({ active: false, disabled: false, level: true }), compact ? 'h-7 gap-1 px-2 py-1 text-xs' : '']">
+            <UIcon name="i-lucide-ellipsis" :class="[moreUi.linkLeadingIcon({ active: false, disabled: false, level: true }), compact ? 'size-3.5' : '']" />
             <span :class="moreUi.linkLabel()">更多</span>
           </button>
         </div>
@@ -157,7 +168,8 @@ const overflowSelection = computed(() => navigationItems.value.slice(visibleCoun
         :items="navigationItems"
         variant="pill"
         highlight
-        class="-mx-2.5 -mb-px min-w-0 overflow-x-auto"
+        :class="compact ? 'min-w-0 overflow-x-auto' : '-mx-2.5 -mb-px min-w-0 overflow-x-auto'"
+        :ui="compact ? compactMenuUi : undefined"
       />
       <slot name="list-trailing" />
     </div>

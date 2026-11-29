@@ -82,7 +82,7 @@ const items = computed(() => [
     class="monitor-expansion min-w-0 overflow-hidden bg-default"
   >
     <ContentTabs
-      nav-class="rounded-md border border-default bg-muted px-4"
+      compact
       content-class="monitor-expansion-content"
       v-model="tab"
       :items="items"

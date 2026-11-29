@@ -99,6 +99,14 @@ const columns: VColumn<ToolCatalogRevision>[] = [
   {
     accessorKey: "notificationStatus",
     header: "邮件通知",
+    filterOption: {
+      type: "select",
+      multiple: true,
+      items: Object.entries(mailStatusLabels).map(([value, label]) => ({
+        value,
+        label,
+      })),
+    },
     cell: ({ row }) =>
       mailStatusLabels[row.original.notificationStatus] ||
       row.original.notificationStatus,
@@ -140,7 +148,9 @@ seedInitialColumnVisibility("mcp-tool-changes", columns);
       @detail="(row) => inspect(row.id)"
     >
       <template #toolbar-start>
-        <ProLayoutButtonCollapse />
+        <div class="flex w-4 shrink-0 justify-center">
+          <ProLayoutButtonCollapse class="shrink-0" />
+        </div>
       </template>
     </ProResourceTable>
   </div>

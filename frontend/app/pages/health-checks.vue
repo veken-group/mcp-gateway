@@ -28,7 +28,9 @@ const source = useGatewayClient().resource<HealthEvent>(
       :filter-choices="filterChoices"
     >
       <template #toolbar-start>
-        <ProLayoutButtonCollapse />
+        <div class="flex w-4 shrink-0 justify-center">
+          <ProLayoutButtonCollapse class="shrink-0" />
+        </div>
       </template>
     </ProResourceTable>
   </div>

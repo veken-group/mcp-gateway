@@ -1,6 +1,7 @@
 import { UBadge } from "#components";
 import type { VColumn } from "v-nuxt-ui/types";
 import type { HealthEvent } from "~/types/gateway";
+import { healthLabels } from "~/utils/health";
 export function useHealthEventColumns(includeServer = false) {
   const eventLabels: Record<string, string> = {
     check: "检查结果",
@@ -81,6 +82,14 @@ export function useHealthEventColumns(includeServer = false) {
     {
       accessorKey: "toStatus",
       header: "状态",
+      filterOption: {
+        type: "select",
+        multiple: true,
+        items: Object.entries(healthLabels).map(([value, label]) => ({
+          value,
+          label,
+        })),
+      },
       cell: ({ row }) =>
         h(
           UBadge,

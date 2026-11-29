@@ -288,7 +288,9 @@ function rowMenuItems(row: MCPServer): DropdownMenuItem[] {
       @detail="toggleExpand"
     >
       <template #toolbar-start>
-        <ProLayoutButtonCollapse />
+        <div class="flex w-4 shrink-0 justify-center">
+          <ProLayoutButtonCollapse class="shrink-0" />
+        </div>
       </template>
       <template #expanded="{ row }">
         <ServerDetails

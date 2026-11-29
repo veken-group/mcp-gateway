@@ -19,8 +19,10 @@ defineProps<{
         data-slot="table-header"
         class="flex h-(--ui-header-height) shrink-0 items-center gap-3 border-b border-default bg-default px-4"
       >
-        <div class="flex min-w-0 items-center gap-2">
-          <ProLayoutButtonCollapse />
+        <div class="flex min-w-0 items-center gap-3">
+          <div class="flex w-4 shrink-0 justify-center">
+            <ProLayoutButtonCollapse class="shrink-0" />
+          </div>
           <UIcon v-if="icon" :name="icon" class="size-5 text-primary" />
           <span class="truncate font-semibold text-highlighted">{{
             title
