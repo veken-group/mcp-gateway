@@ -15,17 +15,22 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/security"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type headersTransport struct {
-	lifetime   context.Context
-	base       http.RoundTripper
-	headers    http.Header
-	lastStatus atomic.Int32
-	retryAfter atomic.Int64
+	lifetime        context.Context
+	base            http.RoundTripper
+	headers         http.Header
+	serverID        uint
+	generation      uint64
+	oauthCfg        *model.ServerOAuthConfig
+	oauthHTTPClient *http.Client
+	lastStatus      atomic.Int32
+	retryAfter      atomic.Int64
 }
 
 type upstreamContext struct{ context.Context }
@@ -61,6 +66,15 @@ func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	cloned.Header = req.Header.Clone()
 	for k, vs := range t.headers {
 		cloned.Header[k] = append([]string(nil), vs...)
+	}
+	if t.oauthCfg != nil {
+		tok, err := security.DefaultOAuthManager().Token(requestCtx, t.oauthHTTPClient, t.serverID, t.generation, *t.oauthCfg)
+		if err != nil {
+			cleanup()
+			t.lastStatus.Store(http.StatusUnauthorized)
+			return nil, fmt.Errorf("upstream oauth2 token error: %w", err)
+		}
+		cloned.Header.Set("Authorization", "Bearer "+tok)
 	}
 	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(cloned.Header))
 	response, err := t.base.RoundTrip(cloned)
@@ -124,11 +138,30 @@ func connectWithTransport(ctx context.Context, base http.RoundTripper, server *m
 	ctx = UpstreamContext(ctx)
 	headers := http.Header{}
 	var stored map[string]string
-	if err := json.Unmarshal([]byte(server.Headers), &stored); err != nil && server.Headers != "" {
+	decryptedHeaders, decErr := security.DefaultCipher().Decrypt(server.Headers)
+	if decErr != nil {
+		return nil, nil, &UpstreamError{Category: "configuration", Stage: "connect", Message: decErr.Error(), cause: decErr}
+	}
+	if err := json.Unmarshal([]byte(decryptedHeaders), &stored); err != nil && decryptedHeaders != "" {
 		return nil, nil, &UpstreamError{Category: "configuration", Stage: "connect", Message: "上游请求头配置损坏"}
 	}
 	for k, v := range stored {
 		headers.Set(k, v)
+	}
+	if base == nil {
+		base = DefaultHTTPTransport()
+	}
+	var oauthCfg *model.ServerOAuthConfig
+	if server.AuthType == "oauth2_client_credentials" {
+		decryptedOAuth, err := security.DefaultCipher().Decrypt(server.OAuthConfig)
+		if err != nil {
+			return nil, nil, &UpstreamError{Category: "configuration", Stage: "connect", Message: err.Error(), cause: err}
+		}
+		var parsed model.ServerOAuthConfig
+		if err := json.Unmarshal([]byte(decryptedOAuth), &parsed); err != nil {
+			return nil, nil, &UpstreamError{Category: "configuration", Stage: "connect", Message: "上游 OAuth2 配置损坏", cause: err}
+		}
+		oauthCfg = &parsed
 	}
 	// Only forward explicitly allowlisted mcp-param-* headers after schema validation.
 	allowedParams := allowedParamHeaderSet(server.AllowedParamHeaders)
@@ -138,10 +171,8 @@ func connectWithTransport(ctx context.Context, base http.RoundTripper, server *m
 			headers[k] = vs
 		}
 	}
-	if base == nil {
-		base = DefaultHTTPTransport()
-	}
-	transport := &headersTransport{base: base, headers: headers, lifetime: lifetime}
+	oauthHC := &http.Client{Transport: base, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := &headersTransport{base: base, headers: headers, lifetime: lifetime, serverID: server.Id, generation: server.HealthGeneration, oauthCfg: oauthCfg, oauthHTTPClient: oauthHC}
 	hc := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	caps := opts.ClientCapabilities
 	if caps == nil {

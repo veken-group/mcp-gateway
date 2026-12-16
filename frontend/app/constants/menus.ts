@@ -40,6 +40,8 @@ export const globalBizMenus = [
     icon: "i-lucide-settings-2",
     children: [
       { label: "统一入口", icon: "i-lucide-route", to: "/unified-entry" },
+      { label: "访问密钥", icon: "i-lucide-key-round", to: "/api-keys" },
+      { label: "访问策略", icon: "i-lucide-shield-check", to: "/access-policies" },
     ],
   },
 ] satisfies NavigationMenuItem[];

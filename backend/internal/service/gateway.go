@@ -8,17 +8,21 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/protection"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"github.com/veken/veken-mcp-gateway/internal/security"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -59,6 +63,15 @@ type Gateway struct {
 	entryCacheMu            sync.RWMutex
 	entryCache              map[string]*cachedEntry
 	catalogEpoch            atomic.Uint64
+	AuthCfg                 infra.AuthCfg
+	jwksOnce                sync.Once
+	jwksVerifier            *security.JWKSVerifier
+	policyEngineOnce        sync.Once
+	policyEngine            *security.PolicyEngine
+	policyCacheMu           sync.RWMutex
+	cachedPolicies          []model.AccessPolicy
+	cachedPolicyEpoch       uint64
+	policyEpoch             atomic.Uint64
 }
 
 func (s *Gateway) getPool() *mcpclient.Pool {
@@ -144,6 +157,25 @@ func validateInput(in *model.ServerInput) error {
 		}
 		*in.AllowedParamHeaders = normalized
 	}
+	if in.AuthType != nil {
+		if !slices.Contains([]string{"none", "static_headers", "oauth2_client_credentials"}, *in.AuthType) {
+			return ValidationError{"上游认证方式须为 none、static_headers 或 oauth2_client_credentials"}
+		}
+	}
+	if in.OAuthConfig != nil && in.OAuthConfig.TokenURL != "" {
+		tu, err := url.Parse(strings.TrimSpace(in.OAuthConfig.TokenURL))
+		if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Hostname() == "" {
+			return ValidationError{"OAuth2 Token URL 须为完整的 HTTP(S) 地址"}
+		}
+		in.OAuthConfig.TokenURL = strings.TrimSpace(in.OAuthConfig.TokenURL)
+		in.OAuthConfig.ClientID = strings.TrimSpace(in.OAuthConfig.ClientID)
+		in.OAuthConfig.Audience = strings.TrimSpace(in.OAuthConfig.Audience)
+	}
+	if in.AuthType != nil && *in.AuthType == "oauth2_client_credentials" {
+		if in.OAuthConfig == nil || strings.TrimSpace(in.OAuthConfig.TokenURL) == "" || strings.TrimSpace(in.OAuthConfig.ClientID) == "" {
+			return ValidationError{"启用 OAuth2 Client Credentials 时须填写 Token URL 与 Client ID"}
+		}
+	}
 	return nil
 }
 
@@ -189,9 +221,59 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	oldEnabled, oldHealthEnabled, oldHealthMethod := server.Enabled, server.HealthCheckEnabled, server.HealthCheckMethod
 	headersChanged := false
 	if in.Headers != nil {
+		oldPlain, decErr := security.DefaultCipher().Decrypt(server.Headers)
+		if decErr != nil {
+			oldPlain = server.Headers
+		}
 		b, _ := json.Marshal(*in.Headers)
-		headersChanged = server.Headers != string(b)
-		server.Headers = string(b)
+		newPlain := string(b)
+		if len(*in.Headers) == 0 {
+			newPlain = "{}"
+		}
+		headersChanged = oldPlain != newPlain
+		if len(*in.Headers) > 0 {
+			enc, err := security.DefaultCipher().Encrypt(newPlain)
+			if err != nil {
+				return nil, err
+			}
+			server.Headers = enc
+		} else {
+			server.Headers = "{}"
+		}
+	}
+	oauthChanged := false
+	if in.AuthType != nil {
+		if server.AuthType != *in.AuthType {
+			oauthChanged = true
+		}
+		server.AuthType = *in.AuthType
+	} else if server.AuthType == "" {
+		server.AuthType = "static_headers"
+	}
+	if in.OAuthConfig != nil {
+		var prev model.ServerOAuthConfig
+		if server.OAuthConfig != "" {
+			if raw, err := security.DefaultCipher().Decrypt(server.OAuthConfig); err == nil {
+				_ = json.Unmarshal([]byte(raw), &prev)
+			}
+		}
+		cfg := *in.OAuthConfig
+		if cfg.ClientSecret == "" {
+			cfg.ClientSecret = prev.ClientSecret
+		}
+		b, _ := json.Marshal(cfg)
+		oldOAuthPlain, _ := security.DefaultCipher().Decrypt(server.OAuthConfig)
+		if oldOAuthPlain != string(b) {
+			oauthChanged = true
+		}
+		enc, err := security.DefaultCipher().Encrypt(string(b))
+		if err != nil {
+			return nil, err
+		}
+		server.OAuthConfig = enc
+	} else if server.AuthType != "oauth2_client_credentials" && server.OAuthConfig != "" {
+		server.OAuthConfig = ""
+		oauthChanged = true
 	}
 	if in.Protection != nil {
 		server.Protection = *in.Protection
@@ -215,7 +297,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if in.HealthCheckMethod != nil {
 		server.HealthCheckMethod = *in.HealthCheckMethod
 	}
-	healthChanged := (oldURL != nil && *oldURL != in.URL) || headersChanged || oldEnabled != server.Enabled || oldHealthEnabled != server.HealthCheckEnabled || oldHealthMethod != server.HealthCheckMethod
+	healthChanged := (oldURL != nil && *oldURL != in.URL) || headersChanged || oauthChanged || oldEnabled != server.Enabled || oldHealthEnabled != server.HealthCheckEnabled || oldHealthMethod != server.HealthCheckMethod
 	if id != 0 && healthChanged {
 		server.HealthGeneration++
 	}
@@ -255,7 +337,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "auth_type": server.AuthType, "oauth_config": server.OAuthConfig, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
 			if result != nil {
 				return result
 			}
@@ -280,6 +362,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	s.Health.Notify()
 	if id != 0 {
 		s.getPool().EvictServer(id)
+		security.DefaultOAuthManager().EvictServer(id)
 	}
 	s.InvalidateEntryCache()
 	trigger := "create"
@@ -339,10 +422,29 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 			return 0, "", err
 		}
 		server.Headers = stored.Headers
+		server.AuthType = stored.AuthType
+		server.OAuthConfig = stored.OAuthConfig
 	}
 	if in.Headers != nil {
 		b, _ := json.Marshal(*in.Headers)
 		server.Headers = string(b)
+	}
+	if in.AuthType != nil {
+		server.AuthType = *in.AuthType
+	}
+	if in.OAuthConfig != nil {
+		var prev model.ServerOAuthConfig
+		if server.OAuthConfig != "" {
+			if raw, err := security.DefaultCipher().Decrypt(server.OAuthConfig); err == nil {
+				_ = json.Unmarshal([]byte(raw), &prev)
+			}
+		}
+		cfg := *in.OAuthConfig
+		if cfg.ClientSecret == "" {
+			cfg.ClientSecret = prev.ClientSecret
+		}
+		b, _ := json.Marshal(cfg)
+		server.OAuthConfig = string(b)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -378,6 +480,7 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 	if err == nil {
 		for _, id := range ids {
 			s.getPool().EvictServer(id)
+			security.DefaultOAuthManager().EvictServer(id)
 		}
 		s.InvalidateEntryCache()
 	}
@@ -422,6 +525,7 @@ func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) 
 	})
 	if err == nil {
 		s.getPool().EvictServer(id)
+		security.DefaultOAuthManager().EvictServer(id)
 		s.InvalidateEntryCache()
 	}
 	return err
@@ -434,7 +538,23 @@ func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
 // routeToolCall owns the shared upstream connection and call path for both the
 // unified and virtual endpoints. Callers must validate enabled/membership first.
 func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolRequest, tool model.Tool, server *model.Server, virtual *model.VirtualMCP) (*mcp.CallToolResult, error) {
+	if authErr := s.AuthorizeTool(ctx, EntryScopeFromContext(ctx), server.Id, *server.Namespace, tool.GatewayName, tool.Name, parseToolAnnotations(tool.Definition), "call"); authErr != nil {
+		return nil, &jsonrpc.Error{Code: -32003, Message: authErr.Error()}
+	}
 	scopes := s.protectionScopes(server, virtual)
+	if principal, ok := security.PrincipalFromContext(ctx); ok && principal.APIKey != nil && (principal.APIKey.RateLimitRPS > 0 || principal.APIKey.MaxConcurrent > 0) {
+		keyPolicy := s.CallProtectionDefaults()
+		if principal.APIKey.RateLimitRPS > 0 {
+			keyPolicy.RequestsPerSecond = principal.APIKey.RateLimitRPS
+		}
+		if principal.APIKey.MaxConcurrent > 0 {
+			keyPolicy.MaxConcurrent = principal.APIKey.MaxConcurrent
+		}
+		scopes = append(scopes, protection.Scope{
+			Key:    fmt.Sprintf("apikey:%d", principal.APIKey.Id),
+			Policy: keyPolicy,
+		})
+	}
 	policy := scopes[0].Policy
 	for _, scope := range scopes[1:] {
 		policy.ConnectTimeoutMs = min(policy.ConnectTimeoutMs, scope.Policy.ConnectTimeoutMs)

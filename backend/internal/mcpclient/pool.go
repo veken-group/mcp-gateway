@@ -81,6 +81,10 @@ func makePoolKey(server *model.Server, opts ConnectOptions) poolKey {
 	h := sha256.New()
 	h.Write([]byte(server.Headers))
 	h.Write([]byte{0})
+	h.Write([]byte(server.AuthType))
+	h.Write([]byte{0})
+	h.Write([]byte(server.OAuthConfig))
+	h.Write([]byte{0})
 	allowed := allowedParamHeaderSet(server.AllowedParamHeaders)
 	if len(allowed) > 0 && opts.ForwardedHeaders != nil {
 		var keys []string

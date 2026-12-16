@@ -35,6 +35,7 @@ type ServerRow struct {
 	LastSyncedAt        *time.Time `json:"lastSyncedAt"`
 	ToolCount           int        `json:"toolCount"`
 	HasHeaders          bool       `json:"hasHeaders"`
+	AuthType            string     `json:"authType"`
 }
 
 func (ServerRow) TableName() string { return "server_catalog" }

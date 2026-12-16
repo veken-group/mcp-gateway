@@ -63,7 +63,14 @@ func (g *Gateway) SearchToolsWithOptions(ctx context.Context, scope, query strin
 	if err != nil {
 		return nil, err
 	}
-	docs, err := g.searchDocuments(ctx, resolved.Tools)
+	authorizedTools := make([]model.Tool, 0, len(resolved.Tools))
+	for _, t := range resolved.Tools {
+		ns, _, _ := strings.Cut(t.GatewayName, "__")
+		if g.AuthorizeTool(ctx, scope, t.ServerId, ns, t.GatewayName, t.Name, parseToolAnnotations(t.Definition), "list") == nil {
+			authorizedTools = append(authorizedTools, t)
+		}
+	}
+	docs, err := g.searchDocuments(ctx, authorizedTools)
 	if err != nil {
 		return nil, err
 	}

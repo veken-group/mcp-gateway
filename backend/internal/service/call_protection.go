@@ -10,6 +10,7 @@ import (
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/protection"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
+	"github.com/veken/veken-mcp-gateway/internal/security"
 	"time"
 )
 
@@ -21,6 +22,8 @@ func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorde
 	}
 	g.ProtectionDefaults = cfg.CallProtection
 	g.NotificationSMTPEnabled = cfg.ToolChangeEmail.Enabled
+	security.SetDefaultCipher(security.NewCipher(cfg.Security.MasterKey))
+	g.SetAuthConfig(cfg.Auth)
 	policy, err := mcpclient.ParseNetworkPolicy(cfg.Security.BlockPrivateNetworks, cfg.Security.AllowedUpstreamCIDRs)
 	if err != nil {
 		return nil, err

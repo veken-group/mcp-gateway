@@ -31,6 +31,14 @@ func GatewayName(namespace, name string) string {
 	return result
 }
 
+type ServerOAuthConfig struct {
+	TokenURL     string   `json:"tokenUrl"`
+	ClientID     string   `json:"clientId"`
+	ClientSecret string   `json:"clientSecret,omitempty"`
+	Scopes       []string `json:"scopes,omitempty"`
+	Audience     string   `json:"audience,omitempty"`
+}
+
 type Server struct {
 	MCPAlias           *string `json:"-" gorm:"uniqueIndex"`
 	MCPPath            string  `json:"mcpPath" gorm:"-"`
@@ -55,7 +63,11 @@ type Server struct {
 	HealthStatus        string     `json:"healthStatus" gorm:"-"`
 	HealthDisplayReason string     `json:"healthDisplayReason" gorm:"-"`
 	LastHealthCheckedAt *time.Time `json:"lastHealthCheckedAt" gorm:"-"`
-	Headers             string     `json:"-"`
+	Headers             string             `json:"-"`
+	AuthType            string             `json:"authType" gorm:"default:static_headers"`
+	OAuthConfig         string             `json:"-" gorm:"column:oauth_config"`
+	OAuthView           *ServerOAuthConfig `json:"oauthConfig,omitempty" gorm:"-"`
+	HasOAuthSecret      bool               `json:"hasOAuthSecret" gorm:"-"`
 	Status              string     `json:"status"`
 	ProtocolVersion     string     `json:"protocolVersion"`
 	LastError           string     `json:"lastError"`
@@ -103,5 +115,7 @@ type ServerInput struct {
 	Enabled            *bool              `json:"enabled"`
 	HealthCheckEnabled *bool              `json:"healthCheckEnabled"`
 	HealthCheckMethod  *string            `json:"healthCheckMethod"`
-	Headers            *map[string]string `json:"headers"`
+	Headers             *map[string]string `json:"headers"`
+	AuthType            *string            `json:"authType"`
+	OAuthConfig         *ServerOAuthConfig `json:"oauthConfig"`
 }

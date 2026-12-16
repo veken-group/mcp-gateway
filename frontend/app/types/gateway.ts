@@ -1,4 +1,11 @@
 import type { CallProtection } from "~/types/callProtection";
+export interface ServerOAuthConfig {
+  tokenUrl: string;
+  clientId: string;
+  clientSecret?: string;
+  scopes?: string[];
+  audience?: string;
+}
 export interface MCPServer {
   mcpPath: string;
   toolMode: "direct" | "search";
@@ -27,6 +34,10 @@ export interface MCPServer {
   lastSyncedAt: string | null;
   toolCount: number;
   hasHeaders: boolean;
+  authType?: "none" | "static_headers" | "oauth2_client_credentials";
+  hasOAuthSecret?: boolean;
+  oauthConfig?: ServerOAuthConfig;
+  allowedParamHeaders?: string[];
   protocolVersion: string;
 }
 export interface MCPTool {
@@ -104,4 +115,42 @@ export interface HealthEvent {
   errorCategory: string;
   errorMessage: string;
   outageDurationMs: number | null;
+}
+
+export interface APIKey {
+  id: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  name: string;
+  keyPrefix: string;
+  owner: string;
+  team: string;
+  description: string;
+  enabled: boolean;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  allowedScopes: string[];
+  allowedServerIds: number[];
+  allowedTools: string[];
+  rateLimitRps: number;
+  maxConcurrent: number;
+}
+
+export interface APIKeyCreateResult extends APIKey {
+  secretKey?: string;
+}
+
+export interface AccessPolicy {
+  id: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  priority: number;
+  effect: "allow" | "deny";
+  scope: string;
+  expression: string;
 }

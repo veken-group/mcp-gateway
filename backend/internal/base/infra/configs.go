@@ -41,6 +41,18 @@ type MCPCfg struct {
 type SecurityCfg struct {
 	BlockPrivateNetworks bool     `mapstructure:"block-private-networks"`
 	AllowedUpstreamCIDRs []string `mapstructure:"allowed-upstream-cidrs"`
+	MasterKey            string   `mapstructure:"master-key"`
+}
+
+type AuthCfg struct {
+	Enabled              bool     `mapstructure:"enabled"`
+	AllowAnonymous       bool     `mapstructure:"allow-anonymous"`
+	ResourceURL          string   `mapstructure:"resource-url"`
+	AuthorizationServers []string `mapstructure:"authorization-servers"`
+	Issuer               string   `mapstructure:"issuer"`
+	Audience             string   `mapstructure:"audience"`
+	JWKSURL              string   `mapstructure:"jwks-url"`
+	ScopesSupported      []string `mapstructure:"scopes-supported"`
 }
 
 type WebCfg struct {
@@ -53,6 +65,7 @@ type Cfg struct {
 	ToolChangeEmail   ToolChangeEmailCfg         `mapstructure:"tool-change-email"`
 	MCP               MCPCfg                     `mapstructure:"mcp"`
 	Security          SecurityCfg                `mapstructure:"security"`
+	Auth              AuthCfg                    `mapstructure:"auth"`
 	CallProtection    model.CallProtectionPolicy `mapstructure:"call-protection"`
 	ToolCallRecords   ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
 	ToolCallLog       ToolCallLogCfg             `mapstructure:"tool-call-log"`
@@ -136,6 +149,9 @@ func NewCfg(filename string) (*Cfg, error) {
 	}
 	if value, ok := os.LookupEnv("GATEWAY_STATIC"); ok {
 		config.Web.StaticDir = value
+	}
+	if value, ok := os.LookupEnv("GATEWAY_MASTER_KEY"); ok && strings.TrimSpace(value) != "" {
+		config.Security.MasterKey = strings.TrimSpace(value)
 	}
 	if config.Sys.HttpPort < 1 || config.Sys.HttpPort > 65535 {
 		return nil, fmt.Errorf("sys.http-port must be between 1 and 65535")

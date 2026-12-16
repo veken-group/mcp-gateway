@@ -3,11 +3,13 @@ package repo
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	"github.com/veken/veken-mcp-gateway/internal/model"
+	"github.com/veken/veken-mcp-gateway/internal/security"
 	"gorm.io/gorm"
 )
 
@@ -95,8 +97,26 @@ func (r *Gateway) populateServerViews(ctx context.Context, servers []model.Serve
 	for i := range servers {
 		servers[i].ToolCount = byServer[servers[i].Id]
 		servers[i].MCPPath = servers[i].EntryPath()
+		if servers[i].AuthType == "" {
+			servers[i].AuthType = "static_headers"
+		}
 		headers := servers[i].Headers
+		if dec, err := security.DefaultCipher().Decrypt(headers); err == nil {
+			headers = dec
+		}
 		servers[i].HasHeaders = headers != "" && headers != "{}" && headers != "null"
+		if servers[i].OAuthConfig != "" {
+			rawOAuth := servers[i].OAuthConfig
+			if dec, err := security.DefaultCipher().Decrypt(rawOAuth); err == nil {
+				rawOAuth = dec
+			}
+			var oauthCfg model.ServerOAuthConfig
+			if json.Unmarshal([]byte(rawOAuth), &oauthCfg) == nil {
+				servers[i].HasOAuthSecret = oauthCfg.ClientSecret != ""
+				oauthCfg.ClientSecret = ""
+				servers[i].OAuthView = &oauthCfg
+			}
+		}
 	}
 	var summaries []struct {
 		Id                  uint

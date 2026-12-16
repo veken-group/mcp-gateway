@@ -9,11 +9,20 @@ import type { VFormFieldProps } from "v-nuxt-ui/types";
 import type { SearchEntry } from "~/types/toolSearch";
 import type { MCPServer } from "~/types/gateway";
 
+type ServerFormModel = Partial<MCPServer> & {
+  oauthTokenUrl?: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  oauthScopesText?: string;
+  oauthAudience?: string;
+  allowedParamHeadersText?: string;
+};
+
 const toast = useToast();
 const props = defineProps<{ model: Partial<MCPServer>; initialTab?: string }>();
 const emit = defineEmits<{ close: [boolean] }>();
 const { newValues } = useFormValues(
-  toRef(() => props.model),
+  toRef(() => props.model as ServerFormModel),
   {
     id: 0,
     name: "",
@@ -27,6 +36,13 @@ const { newValues } = useFormValues(
     healthCheckEnabled: true,
     healthCheckMethod: "auto",
     publishMode: "auto",
+    authType: props.model.authType || "static_headers",
+    oauthTokenUrl: props.model.oauthConfig?.tokenUrl || "",
+    oauthClientId: props.model.oauthConfig?.clientId || "",
+    oauthClientSecret: "",
+    oauthScopesText: (props.model.oauthConfig?.scopes || []).join(", "),
+    oauthAudience: props.model.oauthConfig?.audience || "",
+    allowedParamHeadersText: (props.model.allowedParamHeaders || []).join(", "),
   },
 );
 const protection = ref(props.model.protection ?? {});
@@ -173,6 +189,77 @@ const fields = computed<VFormFieldProps[]>(() => [
     }),
   },
   {
+    name: "authType",
+    label: "上游认证方式",
+    type: "select",
+    colSpan: "24",
+    zodType: z.enum(["none", "static_headers", "oauth2_client_credentials"]),
+    items: [
+      { label: "静态请求头", value: "static_headers" },
+      { label: "OAuth2 Client Credentials（自动换票）", value: "oauth2_client_credentials" },
+      { label: "无认证", value: "none" },
+    ],
+  },
+  {
+    name: "oauthTokenUrl",
+    label: "OAuth2 Token URL",
+    type: "input",
+    colSpan: "24",
+    required: false,
+    placeholder: "https://auth.example.com/oauth/token",
+    hidden: newValues.value.authType !== "oauth2_client_credentials",
+    zodType: z.string().optional(),
+  },
+  {
+    name: "oauthClientId",
+    label: "Client ID",
+    type: "input",
+    colSpan: "12",
+    required: false,
+    hidden: newValues.value.authType !== "oauth2_client_credentials",
+    zodType: z.string().optional(),
+  },
+  {
+    name: "oauthClientSecret",
+    label: "Client Secret",
+    type: "input",
+    colSpan: "12",
+    required: false,
+    placeholder: props.model.hasOAuthSecret ? "已保存密钥，留空保持不变" : "请输入 Client Secret",
+    hidden: newValues.value.authType !== "oauth2_client_credentials",
+    zodType: z.string().optional(),
+  },
+  {
+    name: "oauthScopesText",
+    label: "OAuth2 Scopes",
+    type: "input",
+    colSpan: "12",
+    required: false,
+    placeholder: "mcp:tools, mcp:read",
+    hidden: newValues.value.authType !== "oauth2_client_credentials",
+    zodType: z.string().optional(),
+  },
+  {
+    name: "oauthAudience",
+    label: "OAuth2 Audience",
+    type: "input",
+    colSpan: "12",
+    required: false,
+    placeholder: "https://upstream.example.com",
+    hidden: newValues.value.authType !== "oauth2_client_credentials",
+    zodType: z.string().optional(),
+  },
+  {
+    name: "allowedParamHeadersText",
+    label: "允许透传的 mcp-param-* 请求头",
+    type: "input",
+    colSpan: "24",
+    required: false,
+    placeholder: "mcp-param-tenant, mcp-param-region",
+    help: "仅允许列在此白名单中的 mcp-param-* 请求头向该上游透传，多个使用逗号分隔。",
+    zodType: z.string().optional(),
+  },
+  {
     name: "healthCheckEnabled",
     label: "启用健康监测",
     type: "switch",
@@ -210,7 +297,19 @@ const toolFields = computed(() =>
   [...(!newValues.value.id ? ["toolMode"] : []), "publishMode"].flatMap((name) => fields.value.filter((field) => field.name === name)),
 );
 const connectionFields = computed(() =>
-  fields.value.filter((f) => ["url", "upstreamHeaders"].includes(f.name ?? "")),
+  fields.value.filter((f) =>
+    [
+      "url",
+      "authType",
+      "oauthTokenUrl",
+      "oauthClientId",
+      "oauthClientSecret",
+      "oauthScopesText",
+      "oauthAudience",
+      "upstreamHeaders",
+      "allowedParamHeadersText",
+    ].includes(f.name ?? ""),
+  ),
 );
 const healthFields = computed(() =>
   ["healthCheckEnabled", "healthCheckMethod"].flatMap((name) =>
@@ -269,6 +368,31 @@ function payload() {
   };
   if (value.id)
     command.version = savedServer.value?.version ?? props.model.version;
+  command.authType = value.authType || "static_headers";
+  if (command.authType === "oauth2_client_credentials") {
+    const tokenUrl = String(value.oauthTokenUrl || "").trim();
+    const clientId = String(value.oauthClientId || "").trim();
+    if (!tokenUrl || !clientId) {
+      throw new Error("启用 OAuth2 Client Credentials 时须填写 Token URL 与 Client ID");
+    }
+    command.oauthConfig = {
+      tokenUrl,
+      clientId,
+      ...(String(value.oauthClientSecret || "").trim()
+        ? { clientSecret: String(value.oauthClientSecret || "").trim() }
+        : {}),
+      scopes: String(value.oauthScopesText || "")
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      audience: String(value.oauthAudience || "").trim(),
+    };
+  }
+  const paramHeaders = String(value.allowedParamHeadersText || "")
+    .split(/[\s,]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  command.allowedParamHeaders = paramHeaders;
   if (clearHeaders.value) command.headers = {};
   else if (headersText.value.trim()) {
     let headers: unknown;
@@ -309,6 +433,12 @@ async function test() {
       ...(connection.headers === undefined
         ? {}
         : { headers: connection.headers }),
+      ...(connection.authType === undefined
+        ? {}
+        : { authType: connection.authType }),
+      ...(connection.oauthConfig === undefined
+        ? {}
+        : { oauthConfig: connection.oauthConfig }),
     });
     testDetails.value = `发现 ${result.toolCount} 个工具 · MCP ${result.protocolVersion}`;
     testSucceeded.value = true;

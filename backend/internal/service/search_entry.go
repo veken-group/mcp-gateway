@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/model"
@@ -25,6 +26,7 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 	server := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Title: resolved.Label, Description: resolved.Description, Version: "0.1.0"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: model.SupportedProtocolVersions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}, Instructions: instructions,
 	})
+	toolIndex := make(map[string]model.Tool, len(resolved.Tools))
 	if entry.Mode == "search" {
 		if err := g.addSearchMetaTools(ctx, server, scope); err != nil {
 			return nil, err
@@ -42,6 +44,7 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 				return nil, err
 			}
 			definition.Name = tool.GatewayName
+			toolIndex[tool.GatewayName] = tool
 			server.AddTool(&definition, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				current, source, virtual, err := g.resolveSearchTool(ctx, scope, tool.GatewayName)
 				if err != nil {
@@ -52,6 +55,34 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 		}
 	}
 	server.AddReceivingMiddleware(g.Calls.Middleware)
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			ctx = WithEntryScope(ctx, scope)
+			res, err := next(ctx, method, req)
+			if err != nil || method != "tools/list" {
+				return res, err
+			}
+			list, ok := res.(*mcp.ListToolsResult)
+			if !ok || list == nil || len(list.Tools) == 0 || len(toolIndex) == 0 {
+				return res, err
+			}
+			filtered := make([]*mcp.Tool, 0, len(list.Tools))
+			for _, t := range list.Tools {
+				meta, found := toolIndex[t.Name]
+				if !found {
+					filtered = append(filtered, t)
+					continue
+				}
+				ns, _, _ := strings.Cut(meta.GatewayName, "__")
+				if g.AuthorizeTool(ctx, scope, meta.ServerId, ns, meta.GatewayName, meta.Name, t.Annotations, "list") == nil {
+					filtered = append(filtered, t)
+				}
+			}
+			copied := *list
+			copied.Tools = filtered
+			return &copied, nil
+		}
+	})
 	return server, nil
 }
 func (g *Gateway) ServerMCPServer(ctx context.Context, id uint) (*mcp.Server, error) {
@@ -79,7 +110,7 @@ func (g *Gateway) resolveSearchTool(ctx context.Context, scope, name string) (*m
 	return nil, nil, nil, ValidationError{"工具不在当前入口中、已移除或已停用，请重新搜索"}
 }
 func (g *Gateway) DescribeSearchTool(ctx context.Context, scope, name string) (any, error) {
-	tool, _, _, err := g.resolveSearchTool(ctx, scope, name)
+	tool, server, _, err := g.resolveSearchTool(ctx, scope, name)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +119,9 @@ func (g *Gateway) DescribeSearchTool(ctx context.Context, scope, name string) (a
 		return nil, err
 	}
 	def.Name = tool.GatewayName
+	if authErr := g.AuthorizeTool(ctx, scope, server.Id, *server.Namespace, tool.GatewayName, tool.Name, def.Annotations, "list"); authErr != nil {
+		return nil, authErr
+	}
 	return map[string]any{"tool": def, "definitionHash": toolFingerprint(*tool)}, nil
 }
 func searchToolResult(value any) (*mcp.CallToolResult, error) {

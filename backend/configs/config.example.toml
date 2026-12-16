@@ -111,6 +111,19 @@ deployment-ip = "0.0.0.0"
 block-private-networks = false
 # 当 block-private-networks = true 时，允许访问的内网 CIDR 白名单，例如 ["10.20.0.0/16"]。
 allowed-upstream-cidrs = []
+# 上游凭据信封加密主密钥（建议通过环境变量 GATEWAY_MASTER_KEY 注入）；留空则保持明文兼容。
+master-key = ""
+
+[auth]
+# 开启后 /mcp* 入口要求携带 Virtual Key（vkn_...）或符合 MCP OAuth 2.1 的 JWT。
+enabled = false
+allow-anonymous = false
+resource-url = ""
+authorization-servers = []
+issuer = ""
+audience = ""
+jwks-url = ""
+scopes-supported = ["mcp:tools", "mcp:read"]
 
 # 所有告警、恢复和工具新版本共用此 SMTP 通道。
 # 收件人、开关与阈值在后台「告警与通知」配置，保存后即时生效。
