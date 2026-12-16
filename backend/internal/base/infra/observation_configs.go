@@ -12,7 +12,7 @@ type ToolCallRecordsCfg struct {
 	RetentionDays    int  `mapstructure:"retention-days"`
 	CaptureArguments bool `mapstructure:"capture-arguments"`
 	CaptureResults   bool `mapstructure:"capture-results"`
-	MaxContentBytes  int  `mapstructure:"max-content-bytes"` // Arguments only; results are stored in full.
+	MaxContentBytes  int  `mapstructure:"max-content-bytes"` // Bounds captured arguments and results.
 }
 type ToolCallLogCfg struct {
 	StdoutEnabled bool `mapstructure:"stdout-enabled"`

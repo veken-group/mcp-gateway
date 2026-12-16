@@ -23,7 +23,7 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 		instructions += "。本入口使用按需搜索模式：先 search_tools，再 describe_tool，最后 execute_tool。不要猜测工具名称；搜索结果是候选，写操作前确认用户意图。"
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Title: resolved.Label, Description: resolved.Description, Version: "0.1.0"}, &mcp.ServerOptions{
-		SupportedProtocolVersions: []string{model.ProtocolVersion}, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}, Instructions: instructions,
+		SupportedProtocolVersions: model.SupportedProtocolVersions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}, Instructions: instructions,
 	})
 	if entry.Mode == "search" {
 		if err := g.addSearchMetaTools(ctx, server, scope); err != nil {

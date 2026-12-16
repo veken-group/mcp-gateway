@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -51,6 +53,19 @@ type Gateway struct {
 	limiterOnce             sync.Once
 	limiter                 *protection.Limiter
 	breakers                *protection.Breakers
+	poolOnce                sync.Once
+	pool                    *mcpclient.Pool
+	securityPolicy          mcpclient.NetworkPolicy
+	entryCacheMu            sync.RWMutex
+	entryCache              map[string]*cachedEntry
+	catalogEpoch            atomic.Uint64
+}
+
+func (s *Gateway) getPool() *mcpclient.Pool {
+	s.poolOnce.Do(func() {
+		s.pool = mcpclient.NewPool(s.securityPolicy)
+	})
+	return s.pool
 }
 
 func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway, error) {
@@ -111,6 +126,24 @@ func validateInput(in *model.ServerInput) error {
 			}
 		}
 	}
+	if in.AllowedParamHeaders != nil {
+		if len(*in.AllowedParamHeaders) > 32 {
+			return ValidationError{"允许透传的请求头数量不能超过 32 个"}
+		}
+		seen := map[string]bool{}
+		normalized := make([]string, 0, len(*in.AllowedParamHeaders))
+		for _, raw := range *in.AllowedParamHeaders {
+			name := strings.ToLower(strings.TrimSpace(raw))
+			if name == "" || !headerNamePattern.MatchString(name) || !strings.HasPrefix(name, "mcp-param-") {
+				return ValidationError{"透传请求头名称须以 mcp-param- 开头且格式合法：" + raw}
+			}
+			if !seen[name] {
+				seen[name] = true
+				normalized = append(normalized, name)
+			}
+		}
+		*in.AllowedParamHeaders = normalized
+	}
 	return nil
 }
 
@@ -162,6 +195,9 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	}
 	if in.Protection != nil {
 		server.Protection = *in.Protection
+	}
+	if in.AllowedParamHeaders != nil {
+		server.AllowedParamHeaders = *in.AllowedParamHeaders
 	}
 	if in.PublishMode != nil {
 		server.PublishMode = *in.PublishMode
@@ -219,7 +255,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection)}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
 			if result != nil {
 				return result
 			}
@@ -242,6 +278,10 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		}
 	}
 	s.Health.Notify()
+	if id != 0 {
+		s.getPool().EvictServer(id)
+	}
+	s.InvalidateEntryCache()
 	trigger := "create"
 	if id != 0 {
 		trigger = "update"
@@ -319,7 +359,7 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.Health.Notify()
-	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.ToolCatalogRevision{}).Where("server_id IN ? AND status='pending'", ids).Update("status", "superseded").Error; err != nil {
 			return err
 		}
@@ -335,6 +375,13 @@ func (s *Gateway) BatchDelete(ctx context.Context, ids []uint) error {
 		}
 		return tx.Unscoped().Where("server_id IN ?", ids).Delete(&model.Tool{}).Error
 	})
+	if err == nil {
+		for _, id := range ids {
+			s.getPool().EvictServer(id)
+		}
+		s.InvalidateEntryCache()
+	}
+	return err
 }
 func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) error {
 	s.mu.Lock()
@@ -347,10 +394,11 @@ func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) 
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
+		s.InvalidateEntryCache()
 		return nil
 	}
 	defer s.Health.Notify()
-	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var server model.Server
 		if err := tx.First(&server, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -372,6 +420,11 @@ func (s *Gateway) Enable(ctx context.Context, id uint, enabled bool, tool bool) 
 		}
 		return repo.ResetServerHealth(tx, &server, kind)
 	})
+	if err == nil {
+		s.getPool().EvictServer(id)
+		s.InvalidateEntryCache()
+	}
+	return err
 }
 
 func (s *Gateway) MCPServer(ctx context.Context) (*mcp.Server, error) {
@@ -422,11 +475,16 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	if request.Extra != nil {
 		forwarded = request.Extra.Header
 	}
+	clientCaps := downstreamClientCapabilities(request)
 	s.Calls.Connecting(ctx)
 	connectStart := time.Now()
 	connectCtx, connectCancel := context.WithTimeout(ctx, time.Duration(policy.ConnectTimeoutMs)*time.Millisecond)
 	connectCtx, connectSpan := s.Calls.Phase(connectCtx, "mcp.upstream.connect")
-	session, err := mcpclient.Connect(connectCtx, ctx, server, forwarded)
+	session, releaseSession, err := s.getPool().Acquire(connectCtx, server, mcpclient.ConnectOptions{
+		ForwardedHeaders:      forwarded,
+		ClientCapabilities:    clientCaps,
+		DisableMultiRoundTrip: true,
+	})
 	connectCancel()
 	observation.EndPhase(connectSpan, err)
 	if err != nil {
@@ -436,23 +494,37 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 		}
 		return nil, err
 	}
-	defer session.Close()
+	sessionHealthy := false
+	defer func() { releaseSession(sessionHealthy) }()
 	s.Calls.Connected(ctx, time.Since(connectStart))
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
 	callCtx, callCancel := context.WithTimeout(ctx, time.Duration(policy.ExecuteTimeoutMs)*time.Millisecond)
 	defer callCancel()
 	callCtx, span := s.Calls.Upstream(callCtx, tool.Name)
+	requestMeta := cloneForwardMeta(request.Params.Meta)
 	meta := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(callCtx, meta)
-	requestMeta := mcp.Meta{}
 	for key, value := range meta {
 		requestMeta[key] = value
 	}
 	executeStart := time.Now()
-	result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{Name: tool.Name, Arguments: request.Params.Arguments, Meta: requestMeta})
+	result, callErr := session.CallTool(mcpclient.UpstreamContext(callCtx), &mcp.CallToolParams{
+		Name:           tool.Name,
+		Arguments:      request.Params.Arguments,
+		Meta:           requestMeta,
+		InputResponses: request.Params.InputResponses,
+		RequestState:   request.Params.RequestState,
+	})
 	// SDK errors can hide a wrapped cancellation; retain the stage's deadline cause.
 	if callErr != nil && callCtx.Err() != nil {
 		callErr = callCtx.Err()
+	}
+	if callErr == nil {
+		sessionHealthy = true
+		if err := validateElicitationResult(result); err != nil {
+			result = nil
+			callErr = err
+		}
 	}
 
 	if ctx.Err() != context.Canceled {
@@ -465,4 +537,75 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
 	observation.EndUpstream(span, result, callErr)
 	return result, callErr
+}
+
+func downstreamClientCapabilities(request *mcp.CallToolRequest) *mcp.ClientCapabilities {
+	var raw *mcp.ClientCapabilities
+	if request != nil && request.Params != nil && request.Params.Meta != nil {
+		if v, ok := request.Params.Meta[mcp.MetaKeyClientCapabilities]; ok && v != nil {
+			if data, err := json.Marshal(v); err == nil {
+				var parsed mcp.ClientCapabilities
+				if json.Unmarshal(data, &parsed) == nil {
+					raw = &parsed
+				}
+			}
+		}
+	}
+	if raw == nil && request != nil && request.Session != nil {
+		if initParams := request.Session.InitializeParams(); initParams != nil {
+			raw = initParams.Capabilities
+		}
+	}
+	if raw == nil {
+		return nil
+	}
+	sanitized := &mcp.ClientCapabilities{
+		Elicitation: raw.Elicitation,
+	}
+	if len(raw.Extensions) > 0 {
+		ext := make(map[string]any, len(raw.Extensions))
+		for k, v := range raw.Extensions {
+			ext[k] = v
+		}
+		sanitized.Extensions = ext
+	}
+	return sanitized
+}
+
+func cloneForwardMeta(src mcp.Meta) mcp.Meta {
+	dst := mcp.Meta{}
+	for k, v := range src {
+		switch k {
+		case mcp.MetaKeyProtocolVersion, mcp.MetaKeySubscriptionID, mcp.MetaKeyClientCapabilities, mcp.MetaKeyClientInfo, mcp.MetaKeyServerInfo:
+			continue
+		default:
+			dst[k] = v
+		}
+	}
+	return dst
+}
+
+func validateElicitationResult(result *mcp.CallToolResult) error {
+	if result == nil || !result.NeedsInput() {
+		return nil
+	}
+	for _, req := range result.InputRequests {
+		elicit, ok := req.(*mcp.ElicitParams)
+		if !ok || elicit == nil {
+			continue
+		}
+		if elicit.Mode == "url" || elicit.URL != "" {
+			parsed, err := url.Parse(strings.TrimSpace(elicit.URL))
+			if err != nil || parsed.Host == "" {
+				return fmt.Errorf("上游返回了无效的 Elicitation 链接")
+			}
+			scheme := strings.ToLower(parsed.Scheme)
+			host := strings.ToLower(parsed.Hostname())
+			isLocal := host == "localhost" || host == "127.0.0.1" || host == "::1"
+			if scheme != "https" && !(scheme == "http" && isLocal) {
+				return fmt.Errorf("上游返回了不安全的 Elicitation 链接")
+			}
+		}
+	}
+	return nil
 }

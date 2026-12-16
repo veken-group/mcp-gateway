@@ -221,7 +221,7 @@ func (h *Gateway) VirtualMCP(w http.ResponseWriter, r *http.Request) {
 		if !h.checkProtocol(w, r) {
 			return
 		}
-		server, _, err := h.Service.VirtualMCPServer(r.Context(), slug)
+		stateless, stateful, _, err := h.Service.VirtualMCPHandlers(r.Context(), slug)
 		if errors.Is(err, service.ErrVirtualMCPNotFound) {
 			writeMCPError(w, http.StatusNotFound, -32601, "虚拟 MCP 不存在")
 			return
@@ -234,7 +234,7 @@ func (h *Gateway) VirtualMCP(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		h.streamMCP(w, r, server)
+		h.serveCachedMCP(w, r, stateless, stateful)
 	})).ServeHTTP(w, r.WithContext(ctx))
 }
 

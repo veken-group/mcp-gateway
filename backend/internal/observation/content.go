@@ -2,9 +2,25 @@ package observation
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var (
+	bearerSecretPattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*`)
+	skSecretPattern     = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)
+	akiaSecretPattern   = regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)
+	pemSecretPattern    = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
+)
+
+func redactSecrets(value string) string {
+	value = pemSecretPattern.ReplaceAllString(value, "[REDACTED]")
+	value = bearerSecretPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	value = skSecretPattern.ReplaceAllString(value, "[REDACTED]")
+	value = akiaSecretPattern.ReplaceAllString(value, "[REDACTED]")
+	return value
+}
 
 func bounded(value string, limit int) string {
 	if len(value) <= limit {
@@ -46,6 +62,8 @@ func capture(value any, limit int) (string, bool) {
 				x[i] = clean(v)
 			}
 			return x
+		case string:
+			return redactSecrets(x)
 		default:
 			return v
 		}

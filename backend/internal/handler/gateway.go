@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -301,25 +302,32 @@ func (h *Gateway) MCP(w http.ResponseWriter, r *http.Request) {
 
 // checkProtocol writes the MCP protocol error and returns false when unsupported.
 func (h *Gateway) checkProtocol(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method == http.MethodPost && r.Header.Get("MCP-Protocol-Version") != model.ProtocolVersion {
-		Write(w, 400, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": mcp.CodeUnsupportedProtocolVersion, "message": "Unsupported protocol version", "data": map[string]any{"supported": []string{model.ProtocolVersion}, "requested": r.Header.Get("MCP-Protocol-Version")}}})
-		return false
+	if r.Method == http.MethodPost {
+		ver := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))
+		if ver != "" && !slices.Contains(model.SupportedProtocolVersions, ver) {
+			Write(w, 400, map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": mcp.CodeUnsupportedProtocolVersion, "message": "Unsupported protocol version", "data": map[string]any{"supported": model.SupportedProtocolVersions, "requested": ver}}})
+			return false
+		}
 	}
 	return true
 }
 
-func (h *Gateway) streamMCP(w http.ResponseWriter, r *http.Request, server *mcp.Server) {
-	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true}).ServeHTTP(w, r)
+func (h *Gateway) serveCachedMCP(w http.ResponseWriter, r *http.Request, stateless, stateful http.Handler) {
+	if r.Method == http.MethodPost && strings.TrimSpace(r.Header.Get("MCP-Protocol-Version")) == model.ProtocolVersion && r.Header.Get("Mcp-Session-Id") == "" {
+		stateless.ServeHTTP(w, r)
+		return
+	}
+	stateful.ServeHTTP(w, r)
 }
 
 func (h *Gateway) serveMCP(w http.ResponseWriter, r *http.Request) {
 	if !h.checkProtocol(w, r) {
 		return
 	}
-	server, err := h.Service.MCPServer(r.Context())
+	stateless, stateful, err := h.Service.GlobalMCPHandlers(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.streamMCP(w, r, server)
+	h.serveCachedMCP(w, r, stateless, stateful)
 }

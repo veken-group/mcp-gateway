@@ -104,5 +104,6 @@ func (g *Gateway) UpdateSearchProfile(ctx context.Context, toolID uint, action s
 	if err := repo.SaveSearchRevision(ctx, g.Repo.DB, &value, in.Version); err != nil {
 		return nil, searchConflict(err)
 	}
+	g.InvalidateEntryCache()
 	return g.SearchProfile(ctx, toolID)
 }

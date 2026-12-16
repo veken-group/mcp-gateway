@@ -171,5 +171,6 @@ func (g *Gateway) UpdateSearchEntry(ctx context.Context, action string, in Searc
 	if err := repo.SaveSearchRevision(ctx, g.Repo.DB, &value, in.Version); err != nil {
 		return nil, searchConflict(err)
 	}
+	g.InvalidateEntryCache()
 	return g.SearchEntry(ctx, in.Scope)
 }

@@ -45,7 +45,7 @@ manual-cooldown = "5s"
 enabled = true
 capture-arguments = true
 capture-results = true
-# Applies only to arguments. Results are stored without redaction or truncation.
+# Bounds captured arguments and results after secret redaction.
 max-content-bytes = 16384
 
 [tool-call-log]
@@ -105,6 +105,12 @@ requests-per-second = 0
 # 用于生成客户端 MCP 接入地址；独立于 HTTP 监听地址。
 [mcp]
 deployment-ip = "0.0.0.0"
+
+[security]
+# 生产环境建议设为 true，阻断上游指向回环/内网/云元数据地址（SSRF 防护）。
+block-private-networks = false
+# 当 block-private-networks = true 时，允许访问的内网 CIDR 白名单，例如 ["10.20.0.0/16"]。
+allowed-upstream-cidrs = []
 
 # 所有告警、恢复和工具新版本共用此 SMTP 通道。
 # 收件人、开关与阈值在后台「告警与通知」配置，保存后即时生效。

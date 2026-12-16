@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/protection"
@@ -12,7 +13,7 @@ import (
 	"time"
 )
 
-func protectionJSON(p model.CallProtection) string { b, _ := json.Marshal(p); return string(b) }
+func protectionJSON(p any) string { b, _ := json.Marshal(p); return string(b) }
 func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorder, cfg *infra.Cfg) (*Gateway, error) {
 	g, err := New(r, h, calls)
 	if err != nil {
@@ -20,6 +21,12 @@ func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorde
 	}
 	g.ProtectionDefaults = cfg.CallProtection
 	g.NotificationSMTPEnabled = cfg.ToolChangeEmail.Enabled
+	policy, err := mcpclient.ParseNetworkPolicy(cfg.Security.BlockPrivateNetworks, cfg.Security.AllowedUpstreamCIDRs)
+	if err != nil {
+		return nil, err
+	}
+	g.securityPolicy = policy
+	mcpclient.SetDefaultNetworkPolicy(policy)
 	if err := g.initializeNotifications(context.Background(), cfg.ToolChangeEmail); err != nil {
 		return nil, err
 	}

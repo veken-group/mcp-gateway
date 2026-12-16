@@ -95,5 +95,6 @@ func (g *Gateway) SaveSearchSettings(ctx context.Context, in model.SearchSetting
 	if err := repo.SaveSearchRevision(ctx, g.Repo.DB, &stored, in.Version); err != nil {
 		return nil, searchConflict(err)
 	}
+	g.InvalidateEntryCache()
 	return g.SearchSettings(ctx)
 }

@@ -83,6 +83,9 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 			}
 			return tx.Model(record).Updates(map[string]any{"status": "success", "finished_at": now, "duration_ms": now.Sub(record.StartedAt).Milliseconds(), "tools_before": record.ToolsBefore, "tools_after": record.ToolsAfter, "added": record.Added, "updated": record.Updated, "removed": record.Removed}).Error
 		})
+		if err == nil {
+			s.InvalidateEntryCache()
+		}
 	}
 	operationErr = err
 	if err != nil {

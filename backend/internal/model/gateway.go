@@ -12,6 +12,8 @@ import (
 
 const ProtocolVersion = "2026-07-28"
 
+var SupportedProtocolVersions = []string{ProtocolVersion, "2025-11-25", "2025-06-18", "2025-03-26"}
+
 var gatewayToolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // GatewayName keeps tool names stable across the unified and virtual endpoints.
@@ -39,7 +41,8 @@ type Server struct {
 	LatestCatalogId    uint    `json:"latestCatalogId"`
 	PendingCatalogId   uint    `json:"pendingCatalogId"`
 
-	Protection CallProtection `json:"protection" gorm:"serializer:json"`
+	Protection          CallProtection `json:"protection" gorm:"serializer:json"`
+	AllowedParamHeaders []string       `json:"allowedParamHeaders" gorm:"serializer:json"`
 	entity.Base
 	Name                *string    `json:"name"`
 	Namespace           *string    `json:"namespace" gorm:"uniqueIndex;not null"`
@@ -89,7 +92,8 @@ type ServerInput struct {
 	ToolMode           *string            `json:"toolMode"`
 	ToolModeVersion    *int64             `json:"toolModeVersion"`
 	PublishMode        *string            `json:"publishMode"`
-	Protection         *CallProtection    `json:"protection"`
+	Protection          *CallProtection    `json:"protection"`
+	AllowedParamHeaders *[]string          `json:"allowedParamHeaders"`
 	Id                 uint               `json:"id"`
 	Version            *int64             `json:"version"`
 	Name               string             `json:"name"`

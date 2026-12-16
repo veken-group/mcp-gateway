@@ -3,6 +3,7 @@ package infra
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,6 +38,11 @@ type MCPCfg struct {
 	DeploymentIP string `mapstructure:"deployment-ip"`
 }
 
+type SecurityCfg struct {
+	BlockPrivateNetworks bool     `mapstructure:"block-private-networks"`
+	AllowedUpstreamCIDRs []string `mapstructure:"allowed-upstream-cidrs"`
+}
+
 type WebCfg struct {
 	MCPBaseURL string `mapstructure:"-"`
 	StaticDir  string `mapstructure:"static-dir"`
@@ -46,6 +52,7 @@ type Cfg struct {
 	NotificationEmail *ToolChangeEmailCfg        `mapstructure:"notification-email"`
 	ToolChangeEmail   ToolChangeEmailCfg         `mapstructure:"tool-change-email"`
 	MCP               MCPCfg                     `mapstructure:"mcp"`
+	Security          SecurityCfg                `mapstructure:"security"`
 	CallProtection    model.CallProtectionPolicy `mapstructure:"call-protection"`
 	ToolCallRecords   ToolCallRecordsCfg         `mapstructure:"tool-call-records"`
 	ToolCallLog       ToolCallLogCfg             `mapstructure:"tool-call-log"`
@@ -153,6 +160,15 @@ func NewCfg(filename string) (*Cfg, error) {
 
 	if err := config.validateObservation(); err != nil {
 		return nil, err
+	}
+	for _, raw := range config.Security.AllowedUpstreamCIDRs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, fmt.Errorf("security.allowed-upstream-cidrs must not contain empty entries")
+		}
+		if _, err := netip.ParsePrefix(trimmed); err != nil {
+			return nil, fmt.Errorf("security.allowed-upstream-cidrs %q: %w", raw, err)
+		}
 	}
 	return config, nil
 }

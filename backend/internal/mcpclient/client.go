@@ -44,11 +44,19 @@ func UpstreamContext(ctx context.Context) context.Context {
 
 func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	requestCtx, cancel := context.WithCancel(req.Context())
-	stop := context.AfterFunc(t.lifetime, cancel)
-	if t.lifetime.Err() != nil {
+	var stop func() bool
+	if t.lifetime != nil {
+		stop = context.AfterFunc(t.lifetime, cancel)
+		if t.lifetime.Err() != nil {
+			cancel()
+		}
+	}
+	cleanup := func() {
+		if stop != nil {
+			stop()
+		}
 		cancel()
 	}
-	cleanup := func() { stop(); cancel() }
 	cloned := req.Clone(requestCtx)
 	cloned.Header = req.Header.Clone()
 	for k, vs := range t.headers {
@@ -76,11 +84,41 @@ type lifetimeBody struct {
 
 func (b *lifetimeBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.cleanup); return err }
 
+// ConnectOptions configures optional per-connection forwarding and client capabilities.
+type ConnectOptions struct {
+	ForwardedHeaders      http.Header
+	ClientCapabilities    *mcp.ClientCapabilities
+	DisableMultiRoundTrip bool
+}
+
+func allowedParamHeaderSet(headers []string) map[string]bool {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(headers))
+	for _, h := range headers {
+		lower := strings.ToLower(strings.TrimSpace(h))
+		if strings.HasPrefix(lower, "mcp-param-") {
+			out[lower] = true
+		}
+	}
+	return out
+}
+
 func Connect(ctx, lifetime context.Context, server *model.Server, forwarded http.Header) (*mcp.ClientSession, error) {
-	session, _, err := connect(ctx, server, forwarded, lifetime)
+	return ConnectWithOptions(ctx, lifetime, server, ConnectOptions{ForwardedHeaders: forwarded})
+}
+
+func ConnectWithOptions(ctx, lifetime context.Context, server *model.Server, opts ConnectOptions) (*mcp.ClientSession, error) {
+	session, _, err := connectWithTransport(ctx, DefaultHTTPTransport(), server, opts, lifetime)
 	return session, err
 }
-func connect(ctx context.Context, server *model.Server, forwarded http.Header, lifetime context.Context) (out *mcp.ClientSession, transportOut *headersTransport, returnErr error) {
+
+func connect(ctx context.Context, server *model.Server, forwarded http.Header, lifetime context.Context) (*mcp.ClientSession, *headersTransport, error) {
+	return connectWithTransport(ctx, DefaultHTTPTransport(), server, ConnectOptions{ForwardedHeaders: forwarded}, lifetime)
+}
+
+func connectWithTransport(ctx context.Context, base http.RoundTripper, server *model.Server, opts ConnectOptions, lifetime context.Context) (out *mcp.ClientSession, transportOut *headersTransport, returnErr error) {
 	ctx, span := startProtocol(ctx, "initialize")
 	defer func() { endProtocol(span, returnErr) }()
 	ctx = UpstreamContext(ctx)
@@ -92,20 +130,33 @@ func connect(ctx context.Context, server *model.Server, forwarded http.Header, l
 	for k, v := range stored {
 		headers.Set(k, v)
 	}
-	// These values have already been checked against the namespaced tool schema by the SDK.
-	for k, vs := range forwarded {
-		if strings.HasPrefix(strings.ToLower(k), "mcp-param-") {
+	// Only forward explicitly allowlisted mcp-param-* headers after schema validation.
+	allowedParams := allowedParamHeaderSet(server.AllowedParamHeaders)
+	for k, vs := range opts.ForwardedHeaders {
+		lower := strings.ToLower(k)
+		if strings.HasPrefix(lower, "mcp-param-") && allowedParams[lower] {
 			headers[k] = vs
 		}
 	}
-	transport := &headersTransport{base: http.DefaultTransport, headers: headers, lifetime: lifetime}
+	if base == nil {
+		base = DefaultHTTPTransport()
+	}
+	transport := &headersTransport{base: base, headers: headers, lifetime: lifetime}
 	hc := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	client := mcp.NewClient(&mcp.Implementation{Name: "veken-mcp-gateway", Version: "0.1.0"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	caps := opts.ClientCapabilities
+	if caps == nil {
+		caps = &mcp.ClientCapabilities{}
+	}
+	clientOpts := &mcp.ClientOptions{Capabilities: caps}
+	if opts.DisableMultiRoundTrip {
+		clientOpts.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "veken-mcp-gateway", Version: "0.1.0"}, clientOpts)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: *server.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: 8 << 20}, &mcp.ClientSessionOptions{ProtocolVersion: model.ProtocolVersion})
 	if err != nil {
 		return nil, transport, classifyError(ctx, err, int(transport.lastStatus.Load()), "connect", time.Duration(transport.retryAfter.Load()))
 	}
-	if !slices.Contains([]string{model.ProtocolVersion, "2025-11-25", "2025-06-18", "2025-03-26"}, session.InitializeResult().ProtocolVersion) {
+	if !slices.Contains(model.SupportedProtocolVersions, session.InitializeResult().ProtocolVersion) {
 		session.Close()
 		return nil, transport, &UpstreamError{Category: "protocol", Stage: "connect", Message: "上游协商的 MCP 版本不受支持"}
 	}

@@ -59,6 +59,9 @@ func classifyError(ctx context.Context, err error, status int, stage string, ret
 	case errors.As(err, &dns):
 		e.Category = "network"
 		e.Message = "上游域名解析失败"
+	case errors.Is(err, ErrBlockedNetwork):
+		e.Category = "security"
+		e.Message = "上游地址指向受限内网或本机网络，已被安全策略拦截"
 	case errors.As(err, &network):
 		e.Category = "network"
 		e.Message = "上游网络连接失败"

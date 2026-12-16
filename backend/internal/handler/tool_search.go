@@ -125,12 +125,12 @@ func (h *Gateway) serveServerMCP(w http.ResponseWriter, r *http.Request, serverI
 		if !h.checkProtocol(w, r) {
 			return
 		}
-		server, err := h.Service.ServerMCPServer(r.Context(), serverID)
+		stateless, stateful, err := h.Service.ServerMCPHandlers(r.Context(), serverID)
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		h.streamMCP(w, r, server)
+		h.serveCachedMCP(w, r, stateless, stateful)
 	})).ServeHTTP(w, r)
 }
 

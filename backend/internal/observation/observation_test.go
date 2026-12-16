@@ -307,3 +307,50 @@ func TestSharedLogSinksPreserveSeverityAndTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestResultCaptureTruncationAndSecretRedaction(t *testing.T) {
+	r, _, _, _ := fixture(t)
+	r.cfg.ToolCallRecords.MaxContentBytes = 512
+	name, namespace, url := "Secret", "sec", "https://sec.example.com/mcp"
+	server := model.Server{Name: &name, Namespace: &namespace, URL: &url, Enabled: true}
+	if err := r.db.Create(&server).Error; err != nil {
+		t.Fatal(err)
+	}
+	tool := model.Tool{ServerId: server.Id, Name: "dump", GatewayName: "sec__dump", Enabled: true}
+	if err := r.db.Create(&tool).Error; err != nil {
+		t.Fatal(err)
+	}
+	longText := "Bearer secret_token_123456 sk-abcdefghij1234567890 " + strings.Repeat("x", 700)
+	invoke := r.Middleware(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+		r.Route(ctx, &tool, &server)
+		r.Connected(ctx, time.Millisecond)
+		result := &mcp.CallToolResult{
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: longText},
+				&mcp.ImageContent{Data: []byte("raw-image-bytes"), MIMEType: "image/png"},
+			},
+		}
+		r.Executed(ctx, time.Millisecond, result, nil)
+		return result, nil
+	})
+	req := &mcp.ServerRequest[*mcp.CallToolParamsRaw]{Params: &mcp.CallToolParamsRaw{Name: tool.GatewayName}}
+	if _, err := invoke(context.Background(), "tools/call", req); err != nil {
+		t.Fatal(err)
+	}
+	var record model.ToolCallRecord
+	if err := r.db.Order("id desc").First(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !record.ResultCaptured || !record.ResultTruncated {
+		t.Fatalf("expected result captured and truncated, got captured=%v truncated=%v", record.ResultCaptured, record.ResultTruncated)
+	}
+	if strings.Contains(record.Result, "secret_token_123456") || strings.Contains(record.Result, "sk-abcdefghij1234567890") {
+		t.Fatalf("secrets were not redacted from captured result: %s", record.Result)
+	}
+	if !strings.Contains(record.Result, "[REDACTED]") {
+		t.Fatalf("expected redaction marker in result: %s", record.Result)
+	}
+	if len(record.Result) > 512 {
+		t.Fatalf("captured result exceeded MaxContentBytes: %d", len(record.Result))
+	}
+}

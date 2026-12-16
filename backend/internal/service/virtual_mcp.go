@@ -322,6 +322,7 @@ func (s *Gateway) SaveVirtualMCP(ctx context.Context, id uint, in model.VirtualM
 	if err != nil {
 		return nil, err
 	}
+	s.InvalidateEntryCache()
 	detail, err := s.Repo.VirtualMCPDetail(ctx, id)
 	if err != nil {
 		return nil, err
@@ -334,7 +335,7 @@ func (s *Gateway) DeleteVirtualMCPs(ctx context.Context, ids []uint) error {
 	if len(ids) == 0 {
 		return ValidationError{"请选择要删除的虚拟 MCP"}
 	}
-	return s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Unscoped().Where("virtual_mcp_id IN ?", ids).Delete(&model.VirtualMCPSourceTool{}).Error; err != nil {
 			return err
 		}
@@ -350,6 +351,10 @@ func (s *Gateway) DeleteVirtualMCPs(ctx context.Context, ids []uint) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.InvalidateEntryCache()
+	}
+	return err
 }
 
 func (s *Gateway) EnableVirtualMCP(ctx context.Context, id uint, enabled bool) error {
@@ -363,6 +368,7 @@ func (s *Gateway) EnableVirtualMCP(ctx context.Context, id uint, enabled bool) e
 	if result.RowsAffected == 0 {
 		return ErrNotFound
 	}
+	s.InvalidateEntryCache()
 	return nil
 }
 

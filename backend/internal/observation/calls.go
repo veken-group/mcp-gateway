@@ -3,7 +3,6 @@ package observation
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"sync/atomic"
@@ -233,13 +232,16 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 				c.record.OutcomeKnown = false
 			}
 			if r.cfg.ToolCallRecords.CaptureResults {
-				// Keep the complete MCP result, including structured and binary content.
-				// Argument redaction and size limits do not apply to results.
-				raw, marshalErr := json.Marshal(tool)
-				if marshalErr != nil {
+				maxBytes := r.cfg.ToolCallRecords.MaxContentBytes
+				if maxBytes <= 0 {
+					maxBytes = 16384
+				}
+				captured, truncated := capture(tool, maxBytes)
+				if captured == "" {
 					r.report("result_serialization")
 				} else {
-					c.record.Result = string(raw)
+					c.record.Result = captured
+					c.record.ResultTruncated = truncated
 					c.record.ResultCaptured = true
 				}
 			}

@@ -214,6 +214,7 @@ func (s *Gateway) PublishTools(ctx context.Context, serverID, revisionID uint) (
 	if err != nil {
 		return nil, err
 	}
+	s.InvalidateEntryCache()
 	return s.getView(ctx, serverID)
 }
 func (s *Gateway) ToolChangeDetail(ctx context.Context, id uint) (*model.ToolChangeDetail, error) {
