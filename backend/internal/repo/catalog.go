@@ -222,10 +222,11 @@ var (
 	serverSchema = describeCatalog[model.ServerRow](catalogSchemaOptions{
 		NonQueryFields: []string{"protection"},
 		EnumFields: map[string][]string{
-			"publishMode":  {"auto", "manual"},
-			"status":       {"healthy", "error", "pending"},
-			"healthStatus": {"unknown", "healthy", "degraded", "unhealthy"},
-			"authType":     {"none", "static_headers", "oauth2_client_credentials"},
+			"publishMode":   {"auto", "manual"},
+			"status":        {"healthy", "error", "pending"},
+			"healthStatus":  {"unknown", "healthy", "degraded", "unhealthy"},
+			"authType":      {"none", "static_headers", "oauth2_client_credentials"},
+			"transportType": {"streamable_http", "sse", "auto", "openapi"},
 		},
 	})
 	toolSchema = describeCatalog[model.ToolRow](catalogSchemaOptions{
@@ -280,6 +281,12 @@ var (
 			"effect": {"allow", "deny"},
 		},
 	})
+	taskSchema = describeCatalog[model.MCPTask](catalogSchemaOptions{
+		OmitFields: []string{"resultJson"},
+		EnumFields: map[string][]string{
+			"status": {"working", "input_required", "completed", "failed", "cancelled"},
+		},
+	})
 )
 
 func ResourceMetadata(resource string) (*query.Metadata, bool) {
@@ -324,6 +331,8 @@ func lookupCatalogSchema(resource string) (*catalogSchema, bool, bool) {
 		return apiKeySchema, true, true
 	case "access-policies", "mcp-access-policies":
 		return accessPolicySchema, true, true
+	case "tasks", "mcp-tasks":
+		return taskSchema, false, true
 	default:
 		return nil, false, false
 	}
@@ -801,7 +810,7 @@ func catalogExport[T schema.Tabler](
 
 func (r *Gateway) serverSource(tx *gorm.DB) *gorm.DB {
 	fields, args := r.healthSummarySQL(time.Now().UTC())
-	return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || s.id").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,s.auth_type,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
+	return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || s.id").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,s.auth_type,COALESCE(NULLIF(s.transport_type,''),'streamable_http') AS transport_type,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
    (SELECT COUNT(*) FROM mcp_tools t WHERE t.server_id=s.id AND t.deleted_at IS NULL) AS tool_count,
    CASE WHEN s.headers IS NOT NULL AND s.headers NOT IN ('','{}','null') THEN 1 ELSE 0 END AS has_headers`, args...).Where("s.deleted_at IS NULL")
 }

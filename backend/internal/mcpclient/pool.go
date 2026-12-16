@@ -21,11 +21,12 @@ const (
 )
 
 type poolKey struct {
-	serverID    uint
-	healthGen   uint64
-	url         string
-	headersHash string
-	capHash     string
+	serverID      uint
+	healthGen     uint64
+	transportType string
+	url           string
+	headersHash   string
+	capHash       string
 }
 
 type pooledSession struct {
@@ -107,11 +108,12 @@ func makePoolKey(server *model.Server, opts ConnectOptions) poolKey {
 	capBytes, _ := json.Marshal(opts.ClientCapabilities)
 	capSum := sha256.Sum256(capBytes)
 	return poolKey{
-		serverID:    server.Id,
-		healthGen:   server.HealthGeneration,
-		url:         url,
-		headersHash: hex.EncodeToString(h.Sum(nil)),
-		capHash:     hex.EncodeToString(capSum[:]),
+		serverID:      server.Id,
+		healthGen:     server.HealthGeneration,
+		transportType: server.TransportType,
+		url:           url,
+		headersHash:   hex.EncodeToString(h.Sum(nil)),
+		capHash:       hex.EncodeToString(capSum[:]),
 	}
 }
 
@@ -173,6 +175,29 @@ func (p *Pool) Acquire(ctx context.Context, server *model.Server, opts ConnectOp
 		})
 	}
 	return reused, release, nil
+}
+
+// ConnectUncached establishes a dedicated upstream session using the pool's
+// SSRF-protected transport without returning it to the idle cache.
+func (p *Pool) ConnectUncached(ctx, lifetime context.Context, server *model.Server, opts ConnectOptions) (*mcp.ClientSession, error) {
+	p.mu.Lock()
+	transport := p.baseTransport
+	p.mu.Unlock()
+	if lifetime == nil {
+		lifetime = context.Background()
+	}
+	session, _, err := connectWithTransport(ctx, transport, server, opts, lifetime)
+	return session, err
+}
+
+// HTTPTransport returns the pool's SSRF-protected HTTP transport.
+func (p *Pool) HTTPTransport() *http.Transport {
+	if p == nil {
+		return DefaultHTTPTransport()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.baseTransport
 }
 
 // EvictServer closes and removes all idle sessions belonging to serverID.

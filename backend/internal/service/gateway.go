@@ -20,6 +20,7 @@ import (
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/openapi"
 	"github.com/veken/veken-mcp-gateway/internal/protection"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"github.com/veken/veken-mcp-gateway/internal/security"
@@ -81,6 +82,14 @@ func (s *Gateway) getPool() *mcpclient.Pool {
 	return s.pool
 }
 
+// Close shuts down the upstream session pool and releases idle connections.
+func (s *Gateway) Close() {
+	if s == nil {
+		return
+	}
+	s.getPool().Close()
+}
+
 func New(r *repo.Gateway, health *Health, calls *observation.Recorder) (*Gateway, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -117,9 +126,31 @@ func validateInput(in *model.ServerInput) error {
 	if !namespacePattern.MatchString(in.Namespace) {
 		return ValidationError{"命名空间需以小写字母开头，仅含小写字母、数字和短横线，最多 32 位"}
 	}
-	u, err := url.Parse(in.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return ValidationError{"请输入完整的 HTTP(S) MCP 地址，凭证请放入请求头"}
+	transportType := "streamable_http"
+	if in.TransportType != nil && strings.TrimSpace(*in.TransportType) != "" {
+		transportType = strings.ToLower(strings.TrimSpace(*in.TransportType))
+		if !slices.Contains([]string{"streamable_http", "sse", "auto", "openapi"}, transportType) {
+			return ValidationError{"传输协议须为 streamable_http、sse、auto 或 openapi"}
+		}
+		*in.TransportType = transportType
+	}
+	hasInlineOpenAPI := transportType == "openapi" && in.OpenAPISpec != nil && strings.TrimSpace(*in.OpenAPISpec) != ""
+	if hasInlineOpenAPI && len(*in.OpenAPISpec) > 2<<20 {
+		return ValidationError{"OpenAPI 规范内容不能超过 2 MiB"}
+	}
+	if in.OpenAPIBaseURL != nil && strings.TrimSpace(*in.OpenAPIBaseURL) != "" {
+		bu, err := url.Parse(strings.TrimSpace(*in.OpenAPIBaseURL))
+		if err != nil || (bu.Scheme != "http" && bu.Scheme != "https") || bu.Hostname() == "" || bu.User != nil || bu.Fragment != "" {
+			return ValidationError{"OpenAPI 服务基础地址须为完整的 HTTP(S) URL"}
+		}
+		trimmed := strings.TrimRight(strings.TrimSpace(*in.OpenAPIBaseURL), "/")
+		*in.OpenAPIBaseURL = trimmed
+	}
+	if in.URL != "" || !hasInlineOpenAPI {
+		u, err := url.Parse(in.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return ValidationError{"请输入完整的 HTTP(S) MCP 地址，凭证请放入请求头"}
+		}
 	}
 	if len(in.Description) > 2000 {
 		return ValidationError{"描述不能超过 2000 字节"}
@@ -219,6 +250,20 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	}
 	oldURL := server.URL
 	oldEnabled, oldHealthEnabled, oldHealthMethod := server.Enabled, server.HealthCheckEnabled, server.HealthCheckMethod
+	oldTransportType, oldOpenAPISpec, oldOpenAPIBaseURL := server.TransportType, server.OpenAPISpec, server.OpenAPIBaseURL
+	if server.TransportType == "" {
+		server.TransportType = "streamable_http"
+	}
+	if in.TransportType != nil && *in.TransportType != "" {
+		server.TransportType = *in.TransportType
+	}
+	if in.OpenAPISpec != nil {
+		server.OpenAPISpec = *in.OpenAPISpec
+	}
+	if in.OpenAPIBaseURL != nil {
+		server.OpenAPIBaseURL = *in.OpenAPIBaseURL
+	}
+	specChanged := oldTransportType != server.TransportType || oldOpenAPISpec != server.OpenAPISpec || oldOpenAPIBaseURL != server.OpenAPIBaseURL
 	headersChanged := false
 	if in.Headers != nil {
 		oldPlain, decErr := security.DefaultCipher().Decrypt(server.Headers)
@@ -297,7 +342,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if in.HealthCheckMethod != nil {
 		server.HealthCheckMethod = *in.HealthCheckMethod
 	}
-	healthChanged := (oldURL != nil && *oldURL != in.URL) || headersChanged || oauthChanged || oldEnabled != server.Enabled || oldHealthEnabled != server.HealthCheckEnabled || oldHealthMethod != server.HealthCheckMethod
+	healthChanged := (oldURL != nil && *oldURL != in.URL) || headersChanged || oauthChanged || specChanged || oldEnabled != server.Enabled || oldHealthEnabled != server.HealthCheckEnabled || oldHealthMethod != server.HealthCheckMethod
 	if id != 0 && healthChanged {
 		server.HealthGeneration++
 	}
@@ -320,7 +365,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	} else {
 		// Clear the previous endpoint's directory in the same transaction as the URL change.
 		err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if (oldURL != nil && *oldURL != in.URL) || headersChanged {
+			if (oldURL != nil && *oldURL != in.URL) || headersChanged || specChanged {
 				if err := seedCatalogBaseline(tx, server); err != nil {
 					return err
 				}
@@ -337,7 +382,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 				server.LastSyncedAt = nil
 				server.ProtocolVersion = ""
 			}
-			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "auth_type": server.AuthType, "oauth_config": server.OAuthConfig, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
+			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "auth_type": server.AuthType, "transport_type": server.TransportType, "openapi_spec": server.OpenAPISpec, "openapi_base_url": server.OpenAPIBaseURL, "oauth_config": server.OAuthConfig, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
 			if result != nil {
 				return result
 			}
@@ -423,6 +468,9 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 		}
 		server.Headers = stored.Headers
 		server.AuthType = stored.AuthType
+		server.TransportType = stored.TransportType
+		server.OpenAPISpec = stored.OpenAPISpec
+		server.OpenAPIBaseURL = stored.OpenAPIBaseURL
 		server.OAuthConfig = stored.OAuthConfig
 	}
 	if in.Headers != nil {
@@ -431,6 +479,17 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 	}
 	if in.AuthType != nil {
 		server.AuthType = *in.AuthType
+	}
+	if in.TransportType != nil {
+		server.TransportType = *in.TransportType
+	} else if server.TransportType == "" {
+		server.TransportType = "streamable_http"
+	}
+	if in.OpenAPISpec != nil {
+		server.OpenAPISpec = *in.OpenAPISpec
+	}
+	if in.OpenAPIBaseURL != nil {
+		server.OpenAPIBaseURL = *in.OpenAPIBaseURL
 	}
 	if in.OAuthConfig != nil {
 		var prev model.ServerOAuthConfig
@@ -448,6 +507,10 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if server.TransportType == "openapi" {
+		tools, version, err := openapi.DiscoverTools(ctx, s.getPool().HTTPTransport(), server)
+		return len(tools), version, err
+	}
 	tools, version, err := mcpclient.DiscoverTools(ctx, server)
 	return len(tools), version, err
 }
@@ -595,16 +658,40 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	if request.Extra != nil {
 		forwarded = request.Extra.Header
 	}
-	clientCaps := downstreamClientCapabilities(request)
+	if server.TransportType == "openapi" {
+		var def mcp.Tool
+		if err := json.Unmarshal([]byte(tool.Definition), &def); err != nil {
+			outcome = protection.Failed
+			return nil, fmt.Errorf("解析 OpenAPI 工具定义失败: %w", err)
+		}
+		s.Calls.Connected(ctx, 0)
+		callCtx, callCancel := context.WithTimeout(ctx, time.Duration(policy.ExecuteTimeoutMs)*time.Millisecond)
+		defer callCancel()
+		callCtx, span := s.Calls.Upstream(callCtx, tool.Name)
+		executeStart := time.Now()
+		result, callErr := openapi.Execute(callCtx, s.getPool().HTTPTransport(), server, def, request.Params.Arguments, forwarded)
+		if callErr != nil && callCtx.Err() != nil {
+			callErr = callCtx.Err()
+		}
+		if callErr == nil {
+			s.maybeRecordTaskResult(ctx, EntryScopeFromContext(ctx), server, tool, request.Params.Meta, result)
+		}
+		if ctx.Err() != context.Canceled {
+			if errors.Is(callErr, context.DeadlineExceeded) {
+				outcome = protection.Failed
+			} else if callErr == nil && result != nil && !result.IsError {
+				outcome = protection.Successful
+			}
+		}
+		s.Calls.Executed(ctx, time.Since(executeStart), result, callErr)
+		observation.EndUpstream(span, result, callErr)
+		return result, callErr
+	}
 	s.Calls.Connecting(ctx)
 	connectStart := time.Now()
 	connectCtx, connectCancel := context.WithTimeout(ctx, time.Duration(policy.ConnectTimeoutMs)*time.Millisecond)
 	connectCtx, connectSpan := s.Calls.Phase(connectCtx, "mcp.upstream.connect")
-	session, releaseSession, err := s.getPool().Acquire(connectCtx, server, mcpclient.ConnectOptions{
-		ForwardedHeaders:      forwarded,
-		ClientCapabilities:    clientCaps,
-		DisableMultiRoundTrip: true,
-	})
+	session, releaseSession, err := s.acquireSessionWithProgress(connectCtx, ctx, server, forwarded, request.Params.Meta, request.Session, request.Params.GetProgressToken())
 	connectCancel()
 	observation.EndPhase(connectSpan, err)
 	if err != nil {
@@ -644,6 +731,8 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 		if err := validateElicitationResult(result); err != nil {
 			result = nil
 			callErr = err
+		} else {
+			s.maybeRecordTaskResult(ctx, EntryScopeFromContext(ctx), server, tool, request.Params.Meta, result)
 		}
 	}
 

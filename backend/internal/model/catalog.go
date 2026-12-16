@@ -36,6 +36,7 @@ type ServerRow struct {
 	ToolCount           int        `json:"toolCount"`
 	HasHeaders          bool       `json:"hasHeaders"`
 	AuthType            string     `json:"authType"`
+	TransportType       string     `json:"transportType"`
 }
 
 func (ServerRow) TableName() string { return "server_catalog" }

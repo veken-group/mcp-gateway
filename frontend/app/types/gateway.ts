@@ -35,6 +35,9 @@ export interface MCPServer {
   toolCount: number;
   hasHeaders: boolean;
   authType?: "none" | "static_headers" | "oauth2_client_credentials";
+  transportType?: "streamable_http" | "sse" | "auto" | "openapi";
+  openapiSpec?: string;
+  openapiBaseUrl?: string;
   hasOAuthSecret?: boolean;
   oauthConfig?: ServerOAuthConfig;
   allowedParamHeaders?: string[];
@@ -153,4 +156,21 @@ export interface AccessPolicy {
   effect: "allow" | "deny";
   scope: string;
   expression: string;
+}
+
+export interface MCPTask {
+  id: number;
+  taskId: string;
+  scope: string;
+  serverId: number;
+  namespace: string;
+  toolName: string;
+  upstreamTaskId?: string;
+  principalSubject?: string;
+  status: "working" | "input_required" | "completed" | "failed" | "cancelled";
+  statusMessage?: string;
+  ttlMs?: number;
+  pollIntervalMs?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }

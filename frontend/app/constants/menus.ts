@@ -31,6 +31,7 @@ export const globalBizMenus = [
         to: "/tool-call-records",
       },
       { label: "同步记录", icon: "i-lucide-history", to: "/sync-records" },
+      { label: "异步任务", icon: "i-lucide-list-todo", to: "/tasks" },
       { label: "健康检查", icon: "i-lucide-heart-pulse", to: "/health-checks" },
       { label: "告警与通知", icon: "i-lucide-bell-ring", to: "/notifications" },
     ],

@@ -65,6 +65,9 @@ type Server struct {
 	LastHealthCheckedAt *time.Time `json:"lastHealthCheckedAt" gorm:"-"`
 	Headers             string             `json:"-"`
 	AuthType            string             `json:"authType" gorm:"default:static_headers"`
+	TransportType       string             `json:"transportType" gorm:"column:transport_type;default:streamable_http"`
+	OpenAPISpec         string             `json:"openapiSpec,omitempty" gorm:"column:openapi_spec"`
+	OpenAPIBaseURL      string             `json:"openapiBaseUrl,omitempty" gorm:"column:openapi_base_url"`
 	OAuthConfig         string             `json:"-" gorm:"column:oauth_config"`
 	OAuthView           *ServerOAuthConfig `json:"oauthConfig,omitempty" gorm:"-"`
 	HasOAuthSecret      bool               `json:"hasOAuthSecret" gorm:"-"`
@@ -117,5 +120,8 @@ type ServerInput struct {
 	HealthCheckMethod  *string            `json:"healthCheckMethod"`
 	Headers             *map[string]string `json:"headers"`
 	AuthType            *string            `json:"authType"`
+	TransportType       *string            `json:"transportType"`
+	OpenAPISpec         *string            `json:"openapiSpec"`
+	OpenAPIBaseURL      *string            `json:"openapiBaseUrl"`
 	OAuthConfig         *ServerOAuthConfig `json:"oauthConfig"`
 }

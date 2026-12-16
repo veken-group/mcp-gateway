@@ -11,6 +11,7 @@ import (
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/openapi"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -186,7 +187,14 @@ func (h *Health) execute(ctx context.Context, server *model.Server, seq uint64, 
 	}
 	ctx, op := h.calls.StartOperation(ctx, "health_check", server, source)
 	probeCtx, probeSpan := h.calls.Phase(ctx, "mcp.upstream.probe")
-	actual, version, probeErr := mcpclient.Probe(probeCtx, server, method)
+	var actual, version string
+	var probeErr error
+	if server.TransportType == "openapi" {
+		actual = "openapi_spec"
+		_, version, probeErr = openapi.DiscoverTools(probeCtx, nil, server)
+	} else {
+		actual, version, probeErr = mcpclient.Probe(probeCtx, server, method)
+	}
 	observation.EndPhase(probeSpan, probeErr)
 	// Parent cancellation means shutdown/config replacement; a probe deadline is failure.
 	var persistErr error

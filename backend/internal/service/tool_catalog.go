@@ -6,9 +6,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
+	"github.com/veken/veken-mcp-gateway/internal/openapi"
 	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
@@ -49,14 +51,24 @@ func (s *Gateway) syncLocked(ctx context.Context, server *model.Server, record *
 	sequence := s.Health.NextSequence()
 	discoveryStarted := time.Now()
 	discoveryCtx, discoverySpan := s.Calls.Phase(syncCtx, "mcp.upstream.discover_tools")
-	tools, version, err := mcpclient.DiscoverTools(discoveryCtx, server)
+	var (
+		tools   []*mcp.Tool
+		version string
+	)
+	probeMethod := "list_tools"
+	if server.TransportType == "openapi" {
+		probeMethod = "openapi_spec"
+		tools, version, err = openapi.DiscoverTools(discoveryCtx, s.getPool().HTTPTransport(), server)
+	} else {
+		tools, version, err = mcpclient.DiscoverTools(discoveryCtx, server)
+	}
 	observation.EndPhase(discoverySpan, err)
 	healthErr := err
 	var directoryErr *mcpclient.DirectoryError
 	if errors.As(err, &directoryErr) {
 		healthErr = nil
 	}
-	if observeErr := s.Health.Observe(ctx, server, sequence, "sync", "list_tools", version, discoveryStarted, healthErr); observeErr != nil && !errors.Is(observeErr, repo.ErrHealthSuperseded) && ctx.Err() == nil {
+	if observeErr := s.Health.Observe(ctx, server, sequence, "sync", probeMethod, version, discoveryStarted, healthErr); observeErr != nil && !errors.Is(observeErr, repo.ErrHealthSuperseded) && ctx.Err() == nil {
 		s.Health.log.Errorw("sync health observation could not be saved", "serverId", server.Id)
 	}
 	if err == nil {

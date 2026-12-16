@@ -100,6 +100,9 @@ func (r *Gateway) populateServerViews(ctx context.Context, servers []model.Serve
 		if servers[i].AuthType == "" {
 			servers[i].AuthType = "static_headers"
 		}
+		if servers[i].TransportType == "" {
+			servers[i].TransportType = "streamable_http"
+		}
 		headers := servers[i].Headers
 		if dec, err := security.DefaultCipher().Decrypt(headers); err == nil {
 			headers = dec

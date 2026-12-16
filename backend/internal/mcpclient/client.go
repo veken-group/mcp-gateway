@@ -100,9 +100,11 @@ func (b *lifetimeBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.
 
 // ConnectOptions configures optional per-connection forwarding and client capabilities.
 type ConnectOptions struct {
-	ForwardedHeaders      http.Header
-	ClientCapabilities    *mcp.ClientCapabilities
-	DisableMultiRoundTrip bool
+	ForwardedHeaders       http.Header
+	ClientCapabilities     *mcp.ClientCapabilities
+	DisableMultiRoundTrip  bool
+	ProgressHandler        func(context.Context, *mcp.ProgressNotificationClientRequest)
+	ResourceUpdatedHandler func(context.Context, *mcp.ResourceUpdatedNotificationRequest)
 }
 
 func allowedParamHeaderSet(headers []string) map[string]bool {
@@ -178,16 +180,66 @@ func connectWithTransport(ctx context.Context, base http.RoundTripper, server *m
 	if caps == nil {
 		caps = &mcp.ClientCapabilities{}
 	}
-	clientOpts := &mcp.ClientOptions{Capabilities: caps}
+	clientOpts := &mcp.ClientOptions{
+		Capabilities:                caps,
+		ProgressNotificationHandler: opts.ProgressHandler,
+		ResourceUpdatedHandler:      opts.ResourceUpdatedHandler,
+	}
 	if opts.DisableMultiRoundTrip {
 		clientOpts.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "veken-mcp-gateway", Version: "0.1.0"}, clientOpts)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: *server.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: 8 << 20}, &mcp.ClientSessionOptions{ProtocolVersion: model.ProtocolVersion})
+	RegisterCustomClientMethods(client)
+
+	transportType := strings.TrimSpace(strings.ToLower(server.TransportType))
+	disableStandaloneSSE := opts.ProgressHandler == nil && opts.ResourceUpdatedHandler == nil
+	connectStreamable := func() (*mcp.ClientSession, error) {
+		return client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: *server.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: disableStandaloneSSE, MaxEventSize: 8 << 20}, &mcp.ClientSessionOptions{ProtocolVersion: model.ProtocolVersion})
+	}
+	connectSSE := func() (*mcp.ClientSession, error) {
+		if lifetime == nil {
+			lifetime = context.Background()
+		}
+		sseCtx, sseCancel := context.WithCancel(UpstreamContext(lifetime))
+		initDone := make(chan struct{})
+		stopInit := context.AfterFunc(ctx, func() {
+			select {
+			case <-initDone:
+			default:
+				sseCancel()
+			}
+		})
+		s, err := client.Connect(sseCtx, &mcp.SSEClientTransport{Endpoint: *server.URL, HTTPClient: hc, MaxEventSize: 8 << 20}, &mcp.ClientSessionOptions{ProtocolVersion: "2024-11-05"})
+		close(initDone)
+		stopInit()
+		if err != nil {
+			sseCancel()
+		}
+		return s, err
+	}
+
+	var session *mcp.ClientSession
+	var err error
+	usedSSE := false
+	switch transportType {
+	case "sse":
+		usedSSE = true
+		session, err = connectSSE()
+	case "auto":
+		session, err = connectStreamable()
+		if err != nil && ctx.Err() == nil {
+			usedSSE = true
+			session, err = connectSSE()
+		}
+	default:
+		session, err = connectStreamable()
+	}
 	if err != nil {
 		return nil, transport, classifyError(ctx, err, int(transport.lastStatus.Load()), "connect", time.Duration(transport.retryAfter.Load()))
 	}
-	if !slices.Contains(model.SupportedProtocolVersions, session.InitializeResult().ProtocolVersion) {
+	negotiated := session.InitializeResult().ProtocolVersion
+	supported := slices.Contains(model.SupportedProtocolVersions, negotiated) || (usedSSE && negotiated == "2024-11-05")
+	if !supported {
 		session.Close()
 		return nil, transport, &UpstreamError{Category: "protocol", Stage: "connect", Message: "上游协商的 MCP 版本不受支持"}
 	}

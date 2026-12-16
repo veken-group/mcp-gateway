@@ -47,7 +47,7 @@ func open(path string) (_ *gorm.DB, err error) {
 	if err = db.Exec("PRAGMA journal_mode = WAL").Error; err != nil {
 		return nil, err
 	}
-	if err = db.AutoMigrate(&model.SearchConfig{}, &model.SearchEntry{}, &model.SearchProfile{}, &model.SearchVector{}, &model.NotificationSetting{}, &model.AlertState{}, &model.Notification{}, &model.NotificationCursor{}, &model.NotificationReceipt{}, &model.Server{}, &model.ToolCatalogRevision{}, &model.Tool{}, &model.ToolSyncRecord{}, &model.ServerHealthState{}, &model.ServerHealthEvent{}, &model.ToolCallRecord{}, &model.CircuitEvent{}, &model.VirtualMCP{}, &model.VirtualMCPSource{}, &model.VirtualMCPSourceTool{}, &model.APIKey{}, &model.AccessPolicy{}); err != nil {
+	if err = db.AutoMigrate(&model.SearchConfig{}, &model.SearchEntry{}, &model.SearchProfile{}, &model.SearchVector{}, &model.NotificationSetting{}, &model.AlertState{}, &model.Notification{}, &model.NotificationCursor{}, &model.NotificationReceipt{}, &model.Server{}, &model.ToolCatalogRevision{}, &model.Tool{}, &model.ToolSyncRecord{}, &model.ServerHealthState{}, &model.ServerHealthEvent{}, &model.ToolCallRecord{}, &model.CircuitEvent{}, &model.VirtualMCP{}, &model.VirtualMCPSource{}, &model.VirtualMCPSourceTool{}, &model.APIKey{}, &model.AccessPolicy{}, &model.MCPTask{}); err != nil {
 		return nil, err
 	}
 	return db, nil

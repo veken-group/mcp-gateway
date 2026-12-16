@@ -37,6 +37,9 @@ const { newValues } = useFormValues(
     healthCheckMethod: "auto",
     publishMode: "auto",
     authType: props.model.authType || "static_headers",
+    transportType: props.model.transportType || "streamable_http",
+    openapiBaseUrl: props.model.openapiBaseUrl || "",
+    openapiSpec: props.model.openapiSpec || "",
     oauthTokenUrl: props.model.oauthConfig?.tokenUrl || "",
     oauthClientId: props.model.oauthConfig?.clientId || "",
     oauthClientSecret: "",
@@ -158,15 +161,67 @@ const fields = computed<VFormFieldProps[]>(() => [
     help: "仅作用于本 Server 的独立入口，不继承统一 /mcp 的设置。直接提供返回全部工具定义；按需搜索通过搜索、查看定义和执行三个固定工具调用。",
   },
   {
+    name: "transportType",
+    label: "上游协议类型",
+    type: "select",
+    colSpan: "24",
+    zodType: z.enum(["streamable_http", "auto", "sse", "openapi"]),
+    items: [
+      { label: "Streamable HTTP (推荐)", value: "streamable_http" },
+      { label: "自动协商 (Streamable HTTP / HTTP+SSE)", value: "auto" },
+      { label: "传统 HTTP+SSE (2024-11-05)", value: "sse" },
+      { label: "OpenAPI 3.x REST 自动转换", value: "openapi" },
+    ],
+  },
+  {
     name: "url",
-    label: "上游 MCP 地址",
+    label: newValues.value.transportType === "openapi" ? "OpenAPI 文档 URL (可选)" : "上游 MCP 地址",
     type: "input",
     colSpan: "24",
-    placeholder: "https://ui.nuxt.com/mcp",
-    help: "网关连接远程 MCP Server 的地址，用于同步工具和转发调用。客户端应使用“客户端接入”中的网关地址。",
+    required: newValues.value.transportType !== "openapi" || !String(newValues.value.openapiSpec || "").trim(),
+    placeholder: newValues.value.transportType === "openapi" ? "https://api.example.com/openapi.json" : "https://ui.nuxt.com/mcp",
+    help:
+      newValues.value.transportType === "openapi"
+        ? "填写 OpenAPI 3.x JSON/YAML 远程地址；若已在下方粘贴内联规范且指定基础 URL，此项可留空。"
+        : "网关连接远程 MCP Server 的地址，用于同步工具和转发调用。客户端应使用“客户端接入”中的网关地址。",
     zodType: z
-      .url({ error: "请填写有效的上游 MCP 地址" })
-      .refine((v) => /^https?:\/\//.test(v), "仅支持 HTTP(S) 地址"),
+      .string()
+      .trim()
+      .refine(
+        (v) => {
+          if (newValues.value.transportType === "openapi" && String(newValues.value.openapiSpec || "").trim() && !v) {
+            return true;
+          }
+          return /^https?:\/\/.+/.test(v);
+        },
+        "请填写完整的 HTTP(S) 地址",
+      ),
+  },
+  {
+    name: "openapiBaseUrl",
+    label: "OpenAPI 服务基础地址 (可选)",
+    type: "input",
+    colSpan: "24",
+    required: false,
+    placeholder: "https://api.example.com/v1",
+    hidden: newValues.value.transportType !== "openapi",
+    help: "留空时自动读取 OpenAPI 规范中的 servers[0].url 或来源文档地址。",
+    zodType: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^https?:\/\/.+/.test(v), "请填写完整的 HTTP(S) 地址")
+      .optional(),
+  },
+  {
+    name: "openapiSpec",
+    label: "内联 OpenAPI 3.x 规范 (JSON/YAML，可选)",
+    type: "textarea",
+    colSpan: "24",
+    required: false,
+    placeholder: "{\"openapi\":\"3.0.3\",\"paths\":{...}}",
+    hidden: newValues.value.transportType !== "openapi",
+    help: "可直接粘贴 OpenAPI 3.0 / 3.1 JSON 或 YAML 文本；留空则从上方 URL 拉取。",
+    zodType: z.string().optional(),
   },
   {
     name: "upstreamHeaders",
@@ -299,7 +354,10 @@ const toolFields = computed(() =>
 const connectionFields = computed(() =>
   fields.value.filter((f) =>
     [
+      "transportType",
       "url",
+      "openapiBaseUrl",
+      "openapiSpec",
       "authType",
       "oauthTokenUrl",
       "oauthClientId",
@@ -369,6 +427,14 @@ function payload() {
   if (value.id)
     command.version = savedServer.value?.version ?? props.model.version;
   command.authType = value.authType || "static_headers";
+  command.transportType = value.transportType || "streamable_http";
+  if (command.transportType === "openapi") {
+    command.openapiBaseUrl = String(value.openapiBaseUrl || "").trim();
+    command.openapiSpec = String(value.openapiSpec || "");
+    if (!String(value.url || "").trim() && !String(command.openapiSpec).trim()) {
+      throw new Error("OpenAPI 模式须提供规范 URL 或内联规范内容");
+    }
+  }
   if (command.authType === "oauth2_client_credentials") {
     const tokenUrl = String(value.oauthTokenUrl || "").trim();
     const clientId = String(value.oauthClientId || "").trim();
