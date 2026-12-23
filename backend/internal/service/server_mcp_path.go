@@ -16,6 +16,9 @@ func (g *Gateway) assignServerMCPPath(ctx context.Context, server *model.Server,
 		}
 	}
 	slug, ok := strings.CutPrefix(path, "/mcp/")
+	if g.EnterpriseCfg.ReservedSlug(slug) {
+		return ConflictError{"reserved demo endpoint"}
+	}
 	if !ok || !virtualMCPSlugPattern.MatchString(slug) {
 		return ValidationError{"入口路径格式须为 /mcp/标识，标识以小写字母开头，可含小写字母、数字和短横线，最多 48 位"}
 	}

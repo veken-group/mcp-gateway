@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/veken/veken-mcp-gateway/internal/model"
@@ -56,9 +57,12 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 func (r *Gateway) Analysis(ctx context.Context, q model.AnalysisQuery, now time.Time) (*model.AnalysisResult, error) {
+	if q.BucketSeconds <= 0 || q.BucketSeconds > int64((1<<63-1)/time.Second) {
+		return nil, fmt.Errorf("invalid analysis bucket size")
+	}
 	result := &model.AnalysisResult{GeneratedAt: now, Query: q}
 	// One read snapshot gives summary, trend and comparison consistent denominators.
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readSnapshot(r.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		if e := analysisCoverage(tx, q, &result.Coverage); e != nil {
 			return e
 		}
@@ -141,7 +145,7 @@ func (r *Gateway) analysisPeriod(tx *gorm.DB, q model.AnalysisQuery, now time.Ti
 		return nil, e
 	}
 	p.Hourly = []model.NamedCount{}
-	if e = callScope(tx, q).Select("strftime('%H',substr(started_at,1,19),'+8 hours') AS name, COUNT(*) AS count").Group("name").Order("name").Scan(&p.Hourly).Error; e != nil {
+	if e = callScope(tx, q).Select(dialect(tx).hourSQL() + " AS name, COUNT(*) AS count").Group("name").Order("name").Scan(&p.Hourly).Error; e != nil {
 		return nil, e
 	}
 	p.Errors, e = analysisErrors(tx, q)
@@ -165,14 +169,14 @@ func (r *Gateway) analysisPeriod(tx *gorm.DB, q model.AnalysisQuery, now time.Ti
 }
 func (r *Gateway) AnalysisOptions(ctx context.Context) (*model.AnalysisOptions, error) {
 	options := &model.AnalysisOptions{Servers: []model.AnalysisServerOption{}, Tools: []model.AnalysisToolOption{}}
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		e := tx.Raw(`SELECT ids.id, COALESCE(s.name, ids.name) AS name, CASE WHEN s.id IS NULL OR s.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS deleted
- FROM (SELECT id,name FROM mcp_servers UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_tool_call_records WHERE server_id>0 GROUP BY server_id UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_server_health_events GROUP BY server_id UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_tool_sync_records GROUP BY server_id) ids
- LEFT JOIN mcp_servers s ON s.id=ids.id GROUP BY ids.id ORDER BY ids.id`).Scan(&options.Servers).Error
+	err := readSnapshot(r.DB.WithContext(ctx), func(tx *gorm.DB) error {
+		e := tx.Raw(`SELECT ids.id, COALESCE(s.name, MAX(ids.name)) AS name, (s.id IS NULL OR s.deleted_at IS NOT NULL) AS deleted
+ FROM (SELECT id,name FROM mcp_servers UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_tool_call_records WHERE server_id>0 GROUP BY server_id UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_server_health_events GROUP BY server_id UNION SELECT server_id AS id,MAX(server_name) AS name FROM mcp_tool_sync_records GROUP BY server_id) AS ids
+ LEFT JOIN mcp_servers s ON s.id=ids.id GROUP BY ids.id,s.id,s.name,s.deleted_at ORDER BY ids.id`).Scan(&options.Servers).Error
 		if e != nil {
 			return e
 		}
-		return tx.Raw(`SELECT server_id,name FROM (SELECT server_id,gateway_name AS name FROM mcp_tools WHERE deleted_at IS NULL UNION SELECT server_id,gateway_tool_name AS name FROM mcp_tool_call_records WHERE server_id>0 AND gateway_tool_name<>'') ORDER BY server_id,name`).Scan(&options.Tools).Error
+		return tx.Raw(`SELECT server_id,name FROM (SELECT server_id,gateway_name AS name FROM mcp_tools WHERE deleted_at IS NULL UNION SELECT server_id,gateway_tool_name AS name FROM mcp_tool_call_records WHERE server_id>0 AND gateway_tool_name<>'') AS tools ORDER BY server_id,name`).Scan(&options.Tools).Error
 	})
 	return options, err
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
@@ -16,6 +17,12 @@ import (
 
 func protectionJSON(p any) string { b, _ := json.Marshal(p); return string(b) }
 func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorder, cfg *infra.Cfg) (*Gateway, error) {
+	if cfg.Enterprise.Enabled {
+		if err := enterprise.ValidateMasterKey(cfg.Security.MasterKey); err != nil {
+			return nil, err
+		}
+		cfg.Security.BlockPrivateNetworks = true
+	}
 	g, err := New(r, h, calls)
 	if err != nil {
 		return nil, err
@@ -24,6 +31,34 @@ func NewConfiguredGateway(r *repo.Gateway, h *Health, calls *observation.Recorde
 	g.NotificationSMTPEnabled = cfg.ToolChangeEmail.Enabled
 	security.SetDefaultCipher(security.NewCipher(cfg.Security.MasterKey))
 	g.SetAuthConfig(cfg.Auth)
+	g.EnterpriseCfg = cfg.Enterprise
+	var slug, master string
+	if cfg.Enterprise.Enabled {
+		master = cfg.Security.MasterKey
+		if cfg.Enterprise.IsBuiltinPolicyEnabled() {
+			slug = cfg.Enterprise.PolicySlug()
+		}
+	}
+	policyStore, err := enterprise.NewConfiguredPolicyStore(r.DB, slug, master)
+	if err != nil {
+		return nil, err
+	}
+	g.EnterprisePolicies = policyStore
+	creds, err := enterprise.NewGatewayCredentialProvider(cfg.Enterprise)
+	if err != nil {
+		return nil, err
+	}
+	g.EnterpriseCreds = creds
+	if cfg.Enterprise.Enabled {
+		auth, err := enterprise.NewEdDSAAuthenticator(cfg.Enterprise)
+		if err != nil {
+			return nil, err
+		}
+		g.EnterpriseAuth = auth
+		if cfg.Enterprise.IsBuiltinPolicyEnabled() {
+			g.BuiltinPolicyMCP = enterprise.NewBuiltinPolicyMCP(g, slug)
+		}
+	}
 	policy, err := mcpclient.ParseNetworkPolicy(cfg.Security.BlockPrivateNetworks, cfg.Security.AllowedUpstreamCIDRs)
 	if err != nil {
 		return nil, err

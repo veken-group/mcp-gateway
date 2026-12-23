@@ -84,7 +84,8 @@ func (r *Recorder) Middleware(next mcp.MethodHandler) mcp.MethodHandler {
 			call.record.VirtualMCPName = bounded(info.Name, 100)
 			call.record.VirtualMCPSlug = bounded(info.Slug, 48)
 		}
-		if r.cfg.ToolCallRecords.CaptureArguments {
+		// Never duplicate encrypted enterprise review data in operational records.
+		if !r.cfg.Enterprise.Enabled && r.cfg.ToolCallRecords.CaptureArguments {
 			call.record.Arguments, call.record.ArgumentsTruncated = capture(params.Arguments, r.cfg.ToolCallRecords.MaxContentBytes)
 			call.record.ArgumentsCaptured = call.record.Arguments != ""
 		}
@@ -231,7 +232,7 @@ func (r *Recorder) finish(ctx context.Context, c *callState, result mcp.Result, 
 				c.record.Status = "input_required"
 				c.record.OutcomeKnown = false
 			}
-			if r.cfg.ToolCallRecords.CaptureResults {
+			if !r.cfg.Enterprise.Enabled && r.cfg.ToolCallRecords.CaptureResults {
 				maxBytes := r.cfg.ToolCallRecords.MaxContentBytes
 				if maxBytes <= 0 {
 					maxBytes = 16384

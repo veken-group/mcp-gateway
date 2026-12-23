@@ -2,6 +2,7 @@ package observation
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -78,6 +79,25 @@ func metricResult(t *testing.T, reader *sdkmetric.ManualReader, name string) met
 	t.Fatalf("metric not found: %s", name)
 	return metricdata.Metrics{}
 }
+func TestEnterpriseDisablesPayloadCapture(t *testing.T) {
+	r, _, _, _ := fixture(t)
+	r.cfg.Enterprise.Enabled = true
+	req := &mcp.ServerRequest[*mcp.CallToolParamsRaw]{Params: &mcp.CallToolParamsRaw{Name: "demo", Arguments: json.RawMessage(`{"value":"sample"}`)}}
+	invoke := r.Middleware(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "sample"}}}, nil
+	})
+	if _, err := invoke(t.Context(), "tools/call", req); err != nil {
+		t.Fatal(err)
+	}
+	var record model.ToolCallRecord
+	if err := r.db.First(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	if record.ArgumentsCaptured || record.ResultCaptured || record.Arguments != "" || record.Result != "" {
+		t.Fatal("enterprise call payload persisted")
+	}
+}
+
 func TestToolSummaryPayloadSeparationAndCancellation(t *testing.T) {
 	r, spans, reader, logs := fixture(t)
 	name, namespace, url := "Nuxt UI", "nuxt-ui", "https://ui.nuxt.com/mcp"
@@ -320,7 +340,8 @@ func TestResultCaptureTruncationAndSecretRedaction(t *testing.T) {
 	if err := r.db.Create(&tool).Error; err != nil {
 		t.Fatal(err)
 	}
-	longText := "Bearer secret_token_123456 sk-abcdefghij1234567890 " + strings.Repeat("x", 700)
+	token, apiKey := rand.Text(), "sk-"+rand.Text()
+	longText := "Bearer " + token + " " + apiKey + " " + strings.Repeat("x", 700)
 	invoke := r.Middleware(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
 		r.Route(ctx, &tool, &server)
 		r.Connected(ctx, time.Millisecond)
@@ -344,7 +365,7 @@ func TestResultCaptureTruncationAndSecretRedaction(t *testing.T) {
 	if !record.ResultCaptured || !record.ResultTruncated {
 		t.Fatalf("expected result captured and truncated, got captured=%v truncated=%v", record.ResultCaptured, record.ResultTruncated)
 	}
-	if strings.Contains(record.Result, "secret_token_123456") || strings.Contains(record.Result, "sk-abcdefghij1234567890") {
+	if strings.Contains(record.Result, token) || strings.Contains(record.Result, apiKey) {
 		t.Fatalf("secrets were not redacted from captured result: %s", record.Result)
 	}
 	if !strings.Contains(record.Result, "[REDACTED]") {

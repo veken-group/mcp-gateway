@@ -127,12 +127,12 @@ func (e *PolicyEngine) Evaluate(policies []model.AccessPolicy, in EvalInput) (al
 			return false, "策略配置异常", err
 		}
 		out, _, err := prog.Eval(vars)
-		if err != nil {
-			continue
+		if err != nil || out == nil {
+			return false, "策略求值失败", fmt.Errorf("CEL evaluation failed for policy %d", p.Id)
 		}
 		matched, ok := out.Value().(bool)
 		if !ok {
-			continue
+			return false, "策略返回值无效", fmt.Errorf("non-boolean CEL result for policy %d", p.Id)
 		}
 		switch p.Effect {
 		case "deny":

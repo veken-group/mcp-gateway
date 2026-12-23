@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"maps"
 	"net/url"
 	"regexp"
@@ -60,6 +61,13 @@ func ParseSpec(raw []byte, sourceURL, baseURLOverride string) ([]*mcp.Tool, stri
 		return nil, "", fmt.Errorf("仅支持 OpenAPI 3.x 规范，当前版本：%q", specVersion)
 	}
 	baseURL := resolveBaseURL(doc, sourceURL, baseURLOverride)
+	registered := sourceURL
+	if registered == "" {
+		registered = baseURL
+	}
+	if !enterprise.SameOrigin(registered, baseURL) || !validServers(doc, registered) {
+		return nil, "", errors.New("OpenAPI origin differs from registered server")
+	}
 	if baseURL == "" {
 		return nil, "", errors.New("无法确定 OpenAPI 服务基础 URL，请在规范 servers 或配置中提供完整 HTTP(S) 地址")
 	}
@@ -82,6 +90,9 @@ func ParseSpec(raw []byte, sourceURL, baseURLOverride string) ([]*mcp.Tool, stri
 			continue
 		}
 		pathParams := parseParameters(doc, pathItem["parameters"])
+		if !strings.HasPrefix(p, "/") || !validServers(pathItem, registered) || !validParameters(pathParams) {
+			return nil, "", errors.New("unsafe OpenAPI path, origin or header")
+		}
 		for _, method := range httpMethodOrder {
 			rawOp, exists := pathItem[method]
 			if !exists {
@@ -91,7 +102,11 @@ func ParseSpec(raw []byte, sourceURL, baseURLOverride string) ([]*mcp.Tool, stri
 			if !ok || op == nil {
 				continue
 			}
-			opParams := mergeParameters(pathParams, parseParameters(doc, op["parameters"]))
+			opOnly := parseParameters(doc, op["parameters"])
+			if !validServers(op, registered) || !validParameters(opOnly) {
+				return nil, "", errors.New("unsafe OpenAPI origin or header")
+			}
+			opParams := mergeParameters(pathParams, opOnly)
 			tool := buildToolFromOperation(doc, strings.ToUpper(method), p, baseURL, op, opParams, usedNames)
 			tools = append(tools, tool)
 		}
@@ -475,4 +490,38 @@ func stringSlice(v any) []string {
 		}
 	}
 	return out
+}
+
+func validParameters(params []map[string]any) bool {
+	for _, param := range params {
+		loc, _ := param["in"].(string)
+		name, _ := param["name"].(string)
+		if strings.EqualFold(loc, "header") && enterprise.ReservedHeader(name) {
+			return false
+		}
+	}
+	return true
+}
+func validServers(node map[string]any, registered string) bool {
+	raw, exists := node["servers"]
+	if !exists {
+		return true
+	}
+	servers, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	base, err := url.Parse(registered)
+	if err != nil {
+		return false
+	}
+	for _, item := range servers {
+		server, _ := item.(map[string]any)
+		target, _ := server["url"].(string)
+		u, e := base.Parse(strings.TrimSpace(target))
+		if e != nil || target == "" || !enterprise.SameOrigin(registered, u.String()) {
+			return false
+		}
+	}
+	return true
 }

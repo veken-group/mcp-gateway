@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
 )
@@ -127,6 +128,15 @@ func (s *Gateway) observeCatalog(tx *gorm.DB, server *model.Server, record *mode
 	sourceReset := server.LatestCatalogId != 0 && server.PublishedCatalogId == 0 && server.LastSyncedAt == nil
 
 	observed := model.CatalogDiff(previous, tools)
+	if !first && (s.EnterpriseCfg.Enabled || s.EnterprisePolicies != nil || tx.Migrator().HasTable(&enterprise.EnterpriseToolPolicy{})) {
+		names := make([]string, 0, len(observed))
+		for _, change := range observed {
+			names = append(names, model.GatewayName(*server.Namespace, change.Name))
+		}
+		if err := enterprise.FreezeTools(tx, names); err != nil {
+			return err
+		}
+	}
 	record.Added, record.Updated, record.Removed = model.ChangeCounts(observed)
 	record.ToolsBefore = len(previous)
 	record.ToolsAfter = len(tools)

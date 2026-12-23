@@ -3,12 +3,13 @@ package repo
 import (
 	"context"
 	"fmt"
-	"github.com/veken/veken-mcp-gateway/internal/model"
-	"gorm.io/gorm"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/veken/veken-mcp-gateway/internal/model"
+	"gorm.io/gorm"
 )
 
 func (r *Gateway) RecoverCircuitEvents(ctx context.Context) error {
@@ -19,8 +20,8 @@ func (r *Gateway) RecoverCircuitEvents(ctx context.Context) error {
 }
 
 // All streams keep their own durable raw records. UNION is a read-only projection.
-// Time normalization makes ordering consistent for old and new SQLite timestamps.
-const runtimeEventsSQL = `WITH circuit AS (
+func (d sqlDialect) runtimeEventsSQL() string {
+	return `WITH circuit AS (
  SELECT e.*,LEAD(occurred_at) OVER(PARTITION BY server_id ORDER BY occurred_at,id) AS next_at,
  (SELECT MIN(x.occurred_at) FROM mcp_circuit_events x WHERE x.server_id=e.server_id AND x.run_id=e.run_id AND x.kind='opened' AND x.id<=e.id AND x.id>COALESCE((SELECT MAX(y.id) FROM mcp_circuit_events y WHERE y.server_id=e.server_id AND y.kind IN ('recovered','reset') AND y.id<e.id),0)) AS episode_start
  FROM mcp_circuit_events e
@@ -31,26 +32,32 @@ const runtimeEventsSQL = `WITH circuit AS (
 ), health AS (
  SELECT e.*,LEAD(occurred_at) OVER(PARTITION BY server_id ORDER BY occurred_at,id) AS next_at FROM mcp_server_health_events e
 ), events AS (
- SELECT 'call:'||id AS key,'call' AS kind,server_id,server_name,strftime('%Y-%m-%dT%H:%M:%fZ',started_at) AS at_text,'' AS end_text,status,error_type,error_summary AS summary,call_id,id AS record_id,duration_ms,'' AS started_text,
- json_object('工具',gateway_tool_name,'阶段',phase,'结果已确定',outcome_known,'排队耗时（ms）',queue_duration_ms,'连接耗时（ms）',connect_duration_ms,'执行耗时（ms）',execute_duration_ms) AS details
+ SELECT 'call:'||CAST(id AS TEXT) AS key,'call' AS kind,server_id,server_name,` + d.eventTime("started_at") + ` AS event_at,NULL AS end_at,status,error_type,error_summary AS summary,call_id,id AS record_id,duration_ms,NULL AS start_at,
+ ` + d.jsonObject(`'工具',gateway_tool_name,'阶段',phase,'结果已确定',outcome_known,'排队耗时（ms）',queue_duration_ms,'连接耗时（ms）',connect_duration_ms,'执行耗时（ms）',execute_duration_ms`) + ` AS details
  FROM mcp_tool_call_records WHERE status NOT IN ('success','running')
  UNION ALL
- SELECT 'circuit:'||e.id,'circuit',e.server_id,COALESCE(NULLIF(e.server_name,''),s.name,'已删除 Server'),strftime('%Y-%m-%dT%H:%M:%fZ',e.occurred_at),COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',e.next_at),''),e.kind,'circuit_'||e.kind,
+ SELECT 'circuit:'||CAST(e.id AS TEXT),'circuit',e.server_id,COALESCE(NULLIF(e.server_name,''),s.name,'已删除 Server'),` + d.eventTime("e.occurred_at") + `,` + d.eventTime("e.next_at") + `,e.kind,'circuit_'||e.kind,
  CASE e.kind WHEN 'opened' THEN '连续连接失败或执行超时，暂停调用' WHEN 'recovered' THEN '试调用成功，确认恢复' WHEN 'probing' THEN '正在试调用' WHEN 'waiting' THEN '试调用未证明恢复，等待下一次试调用' ELSE '进程重启，先前状态观察结束，未确认恢复' END,e.call_id,COALESCE((SELECT id FROM mcp_tool_call_records WHERE call_id=e.call_id),0),
- CASE WHEN e.kind='recovered' THEN MAX(0,CAST((julianday(e.occurred_at)-julianday(e.episode_start))*86400000 AS INTEGER)) ELSE 0 END,
- COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',e.episode_start),''),'{}'
+ CASE WHEN e.kind='recovered' THEN ` + d.elapsedMS("e.occurred_at", "e.episode_start") + ` ELSE 0 END,
+ ` + d.eventTime("e.episode_start") + `,'{}'
  FROM circuit e LEFT JOIN mcp_servers s ON s.id=e.server_id
  UNION ALL
- SELECT 'health:'||id,'health',server_id,server_name,strftime('%Y-%m-%dT%H:%M:%fZ',occurred_at),COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',next_at),''),CASE WHEN event_type='recovered' THEN 'recovered' ELSE to_status END,error_category,
- CASE WHEN event_type='recovered' THEN '健康检查确认恢复' WHEN error_message<>'' THEN error_message ELSE event_type END,'',id,CASE WHEN event_type='recovered' AND recovery_started_at IS NOT NULL THEN MAX(0,CAST((julianday(occurred_at)-julianday(recovery_started_at))*86400000 AS INTEGER)) ELSE COALESCE(outage_duration_ms,duration_ms) END,COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',COALESCE(recovery_started_at,unhealthy_since)),''),
- json_object('事件',event_type,'探测结果',check_outcome,'触发来源',source,'之前状态',from_status,'当前状态',to_status,'检查耗时（ms）',duration_ms) FROM health
+ SELECT 'health:'||CAST(id AS TEXT),'health',server_id,server_name,` + d.eventTime("occurred_at") + `,` + d.eventTime("next_at") + `,CASE WHEN event_type='recovered' THEN 'recovered' ELSE to_status END,error_category,
+ CASE WHEN event_type='recovered' THEN '健康检查确认恢复' WHEN error_message<>'' THEN error_message ELSE event_type END,'',id,CASE WHEN event_type='recovered' AND recovery_started_at IS NOT NULL THEN ` + d.elapsedMS("occurred_at", "recovery_started_at") + ` ELSE COALESCE(outage_duration_ms,duration_ms) END,` + d.eventTime("COALESCE(recovery_started_at,unhealthy_since)") + `,
+ ` + d.jsonObject(`'事件',event_type,'探测结果',check_outcome,'触发来源',source,'之前状态',from_status,'当前状态',to_status,'检查耗时（ms）',duration_ms`) + ` FROM health
  UNION ALL
- SELECT 'sync:'||id,'sync',server_id,server_name,strftime('%Y-%m-%dT%H:%M:%fZ',COALESCE(finished_at,started_at)),COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',finished_at),''),
+ SELECT 'sync:'||CAST(id AS TEXT),'sync',server_id,server_name,` + d.eventTime("COALESCE(finished_at,started_at)") + `,` + d.eventTime("finished_at") + `,
  CASE WHEN status='success' AND previous_status IN ('failed','error') THEN 'recovered' ELSE status END,'',error_message,'',id,
- CASE WHEN status='success' AND previous_status IN ('failed','error') THEN MAX(0,CAST((julianday(finished_at)-julianday(failure_start))*86400000 AS INTEGER)) ELSE duration_ms END,
- COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',failure_start),''),
- json_object('触发来源',"trigger",'尝试次数',attempt,'同步前工具数',tools_before,'同步后工具数',tools_after,'新增',added,'更新',updated,'删除',removed,'同步耗时（ms）',duration_ms) FROM sync
+ CASE WHEN status='success' AND previous_status IN ('failed','error') THEN ` + d.elapsedMS("finished_at", "failure_start") + ` ELSE duration_ms END,
+ ` + d.eventTime("failure_start") + `,
+ ` + d.jsonObject(`'触发来源',"trigger",'尝试次数',attempt,'同步前工具数',tools_before,'同步后工具数',tools_after,'新增',added,'更新',updated,'删除',removed,'同步耗时（ms）',duration_ms`) + ` FROM sync
 ) `
+}
+
+func (d sqlDialect) eventProjection() string {
+	return "SELECT sub.*, " + d.eventText("event_at") + " AS at_text, " +
+		d.eventText("end_at") + " AS end_text, " + d.eventText("start_at") + " AS started_text FROM (?) AS sub ORDER BY event_at DESC,key DESC"
+}
 
 type eventRow struct {
 	model.RuntimeEvent
@@ -81,6 +88,7 @@ func eventRows(rows []eventRow) []model.RuntimeEvent {
 	return out
 }
 func eventScope(tx *gorm.DB, q model.EventQuery, window bool) *gorm.DB {
+	d := dialect(tx)
 	db := tx.Table("events")
 	if q.VirtualMCPId > 0 {
 		db = db.Where("(kind='call' AND record_id IN (SELECT id FROM mcp_tool_call_records WHERE virtual_mcp_id=?)) OR (kind<>'call' AND server_id IN ?)", q.VirtualMCPId, q.ServerIds)
@@ -96,12 +104,13 @@ func eventScope(tx *gorm.DB, q model.EventQuery, window bool) *gorm.DB {
 		db = db.Where("kind=?", q.Kind)
 	}
 	if window {
-		db = db.Where("at_text >= ? AND at_text < ?", q.From.Format("2006-01-02T15:04:05.000Z"), q.To.Format("2006-01-02T15:04:05.000Z"))
+		db = db.Where("event_at >= ? AND event_at < ?", d.eventBound(q.From), d.eventBound(q.To))
 	}
 	return db
 }
 func (r *Gateway) RuntimeEvents(ctx context.Context, q model.EventQuery) (*model.EventPage, error) {
-	sql := runtimeEventsSQL
+	d := dialect(r.DB)
+	sql := d.runtimeEventsSQL()
 	// Restrict window functions to this entity's sources before scanning history.
 	if len(q.ServerIds) > 0 {
 		ids := make([]string, len(q.ServerIds))
@@ -114,15 +123,15 @@ func (r *Gateway) RuntimeEvents(ctx context.Context, q model.EventQuery) (*model
 		}
 	}
 	out := &model.EventPage{GeneratedAt: time.Now().UTC(), Items: []model.RuntimeEvent{}, Trend: []model.EventPoint{}, Intervals: []model.RuntimeEvent{}}
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readSnapshot(r.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		scope := func() *gorm.DB { return eventScope(tx, q, true) }
 		rows := []eventRow{}
 		if !q.IntervalsOnly {
-			if err := tx.Raw(sql+"SELECT COUNT(*) FROM (?)", scope().Select("key")).Scan(&out.Total).Error; err != nil {
+			if err := tx.Raw(sql+"SELECT COUNT(*) FROM (?) AS sub", scope().Select("key")).Scan(&out.Total).Error; err != nil {
 				return err
 			}
 			if !q.SummaryOnly {
-				if err := tx.Raw(sql+"SELECT * FROM (?) ORDER BY at_text DESC,key DESC LIMIT ? OFFSET ?", scope(), q.PageSize, (q.Page-1)*q.PageSize).Scan(&rows).Error; err != nil {
+				if err := tx.Raw(sql+d.eventProjection()+" LIMIT ? OFFSET ?", scope(), q.PageSize, (q.Page-1)*q.PageSize).Scan(&rows).Error; err != nil {
 					return err
 				}
 				out.Items = eventRows(rows)
@@ -133,7 +142,8 @@ func (r *Gateway) RuntimeEvents(ctx context.Context, q model.EventQuery) (*model
 				Count  int64
 			}
 			// Group all matching events, independently of the visible page.
-			if err := tx.Raw(sql+`SELECT `+strings.ReplaceAll(bucketSQL, "started_at", "at_text")+` AS bucket,kind,COUNT(*) AS count FROM (?) GROUP BY bucket,kind`, append(bucketArgs(q.AnalysisQuery), scope())...).Scan(&counts).Error; err != nil {
+			bucket, args := d.bucketSQL("event_at", q.AnalysisQuery)
+			if err := tx.Raw(sql+`SELECT `+bucket+` AS bucket,kind,COUNT(*) AS count FROM (?) AS sub GROUP BY bucket,kind`, append(args, scope())...).Scan(&counts).Error; err != nil {
 				return err
 			}
 			for _, p := range counts {
@@ -145,12 +155,12 @@ func (r *Gateway) RuntimeEvents(ctx context.Context, q model.EventQuery) (*model
 		}
 		// State bands include the preceding state at the left boundary. Limit visual detail, never raw history.
 		rows = nil
-		intervals := eventScope(tx, q, false).Where("kind IN ('circuit','health') AND at_text < ? AND (end_text='' OR end_text > ?)", q.To.Format("2006-01-02T15:04:05.000Z"), q.From.Format("2006-01-02T15:04:05.000Z"))
+		intervals := eventScope(tx, q, false).Where("kind IN ('circuit','health') AND event_at < ? AND (end_at IS NULL OR end_at > ?)", d.eventBound(q.To), d.eventBound(q.From))
 		if q.IntervalsOnly {
 			// Sync is a point observation, never a carried-forward availability state.
-			intervals = eventScope(tx, q, false).Where("(kind IN ('circuit','health') AND at_text < ? AND (end_text='' OR end_text > ?)) OR (kind='sync' AND at_text >= ? AND at_text < ?)", q.To.Format("2006-01-02T15:04:05.000Z"), q.From.Format("2006-01-02T15:04:05.000Z"), q.From.Format("2006-01-02T15:04:05.000Z"), q.To.Format("2006-01-02T15:04:05.000Z"))
+			intervals = eventScope(tx, q, false).Where("(kind IN ('circuit','health') AND event_at < ? AND (end_at IS NULL OR end_at > ?)) OR (kind='sync' AND event_at >= ? AND event_at < ?)", d.eventBound(q.To), d.eventBound(q.From), d.eventBound(q.From), d.eventBound(q.To))
 		}
-		if err := tx.Raw(sql+"SELECT * FROM (?) ORDER BY at_text DESC,key DESC LIMIT 501", intervals).Scan(&rows).Error; err != nil {
+		if err := tx.Raw(sql+d.eventProjection()+" LIMIT 501", intervals).Scan(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) > 500 {
@@ -220,7 +230,7 @@ func ScopeKey(kind string, id uint) string { return fmt.Sprintf("%s:%d", kind, i
 // buckets, rankings, error series, health observations or state intervals.
 func (r *Gateway) MonitorCallSummary(ctx context.Context, q model.AnalysisQuery) (*model.MonitorCallSummary, error) {
 	out := &model.MonitorCallSummary{}
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readSnapshot(r.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		for _, item := range []struct {
 			query  model.AnalysisQuery
 			target *model.CallStats
@@ -245,7 +255,7 @@ func (r *Gateway) MonitorCallSummary(ctx context.Context, q model.AnalysisQuery)
 // tools that have observations in the selected window, scoped to this entry.
 func (r *Gateway) MonitorTools(ctx context.Context, q model.AnalysisQuery) ([]model.MonitorToolSummary, error) {
 	out := []model.MonitorToolSummary{}
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := readSnapshot(r.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		catalog := tx.Table("mcp_tools t").Where("t.deleted_at IS NULL AND t.server_id IN ?", q.ServerIds)
 		if q.VirtualMCPId > 0 {
 			catalog = catalog.Joins("JOIN mcp_virtual_mcp_sources vs ON vs.server_id=t.server_id AND vs.virtual_mcp_id=?", q.VirtualMCPId).

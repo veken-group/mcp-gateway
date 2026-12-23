@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"strconv"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"strings"
 
 	"github.com/veken/veken-mcp-gateway/internal/model"
@@ -28,7 +28,7 @@ func (g *Gateway) SearchProfile(ctx context.Context, toolID uint) (*model.Search
 	return out, nil
 }
 func toolFingerprint(t model.Tool) string {
-	return searchHash(strconv.Itoa(int(t.ServerId)), t.GatewayName, t.Definition)
+	return enterprise.ToolFingerprint(t)
 }
 
 type SearchProfileCommand struct {

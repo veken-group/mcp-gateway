@@ -1,0 +1,99 @@
+# Veken MCP Gateway Enterprise Configuration (Zero-Secret Template)
+# Runtime secrets MUST be injected exclusively via environment variables:
+#   VEKEN_MCP_JWT_PUBLIC_KEY
+#   VEKEN_MCP_ADMIN_JWT_PUBLIC_KEY
+#   VEKEN_MCP_WORKLOAD_PROOF
+#   VEKEN_MCP_ADMIN_WORKLOAD_PROOF
+#   VEKEN_MCP_ASSERTION_SIGNING_SEED (optional, required for L2 upstream assertions)
+#   GATEWAY_MASTER_KEY (required, AES-GCM encryption for stored upstream credentials)
+
+[sys]
+http-addr = "127.0.0.1"
+http-port = 18080
+print-routes = false
+
+[log]
+level = "info"
+store-dir = "/data/logs"
+latest-filename = "veken-mcp-gateway.log"
+log-in-console = true
+log-in-rotate-file = false
+
+[db]
+path = "/data/gateway.db"
+
+[web]
+static-dir = ""
+
+[mcp]
+deployment-ip = "0.0.0.0"
+
+[enterprise]
+enabled = true
+# Without an explicit internal interface, both planes stay on loopback.
+data-addr = "127.0.0.1:18083"
+admin-addr = "127.0.0.1:18084"
+jwt-issuer = "veken-ai-server"
+data-audience = "veken-mcp-gateway"
+admin-audience = "veken-mcp-gateway-admin"
+max-token-ttl-seconds = 120
+playground-enabled = false
+# Demo disabled by default. Opt in with VEKEN_MCP_BUILTIN_POLICY_ENABLED.
+allowed-upstream-cidrs = []
+shared-secret-env-prefix = "VEKEN_MCP_UPSTREAM_SECRET_"
+
+[security]
+block-private-networks = true
+allowed-upstream-cidrs = []
+master-key = ""
+
+[auth]
+enabled = false
+allow-anonymous = false
+
+[tool-sync]
+enabled = true
+interval = "6h"
+max-attempts = 3
+retry-delay = "1m"
+
+[health-check]
+enabled = true
+healthy-interval = "3h"
+retry-initial = "15s"
+retry-max = "5m"
+recovery-interval = "15s"
+configuration-error-interval = "5m"
+timeout = "8s"
+failure-threshold = 3
+recovery-threshold = 2
+max-concurrency = 4
+startup-spread = "30s"
+jitter-ratio = 0.0
+stale-grace = "30s"
+manual-cooldown = "5s"
+
+[tool-call-records]
+enabled = true
+capture-arguments = false
+capture-results = false
+max-content-bytes = 16384
+
+[tool-call-log]
+stdout-enabled = true
+
+[telemetry]
+enabled = false
+service-name = "veken-mcp-gateway"
+
+[call-protection]
+max-concurrent = 20
+max-queued = 40
+queue-timeout-ms = 2000
+connect-timeout-ms = 8000
+execute-timeout-ms = 30000
+total-timeout-ms = 30000
+requests-per-second = 0
+
+[notification-email]
+enabled = false

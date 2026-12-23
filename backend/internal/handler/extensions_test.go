@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
 	infradb "github.com/veken/veken-mcp-gateway/internal/base/infra/db"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/handler"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
@@ -356,7 +357,7 @@ func TestTasksLifecycleAndIsolation(t *testing.T) {
 	defer upstream.Close()
 
 	name, ns, u := "Task", "tsk", upstream.URL
-	_, gw := newExtensionGateway(t, []model.Server{{
+	svc, base := newExtensionGateway(t, []model.Server{{
 		Name: &name, Namespace: &ns, URL: &u, Enabled: true, Status: "healthy", Headers: "{}", ProtocolVersion: model.ProtocolVersion,
 	}}, []model.Tool{{
 		Name:        "build",
@@ -365,6 +366,19 @@ func TestTasksLifecycleAndIsolation(t *testing.T) {
 		Enabled:     true,
 	}})
 
+	// Exercise the underlying lifecycle with a verified owner. Enterprise HTTP disables tasks.
+	approved := true
+	_, e := svc.EnterprisePolicies.UpsertPolicy(t.Context(), "test", enterprise.PolicyUpsertInput{
+		Slug: ns, GatewayName: "tsk__build", AllowedDepartments: []string{"*"}, Approved: &approved, RiskLevel: enterprise.RiskReadPublic, AllowedRoles: []string{"employee"},
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	owner := enterprise.Principal{TenantID: "tenant", UserID: "user", SessionID: "session", DeviceID: "device", Slug: ns, Roles: []string{"employee"}}
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base.Config.Handler.ServeHTTP(w, r.WithContext(enterprise.WithPrincipal(r.Context(), owner)))
+	}))
+	defer gw.Close()
 	client := mcp.NewClient(&mcp.Implementation{Name: "task-client", Version: "1.0.0"}, nil)
 	mcpclient.RegisterCustomClientMethods(client)
 	sess, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: gw.URL + "/mcp", MaxRetries: -1, DisableStandaloneSSE: true}, nil)
@@ -386,6 +400,39 @@ func TestTasksLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("expected gateway taskId tsk_..., got %+v", callRes.Meta)
 	}
 
+	for _, field := range []string{"tenant", "user", "session", "slug", "empty"} {
+		stranger := owner
+		switch field {
+		case "tenant":
+			stranger.TenantID += "2"
+		case "user":
+			stranger.UserID += "2"
+		case "session":
+			stranger.SessionID += "2"
+		case "slug":
+			stranger.Slug += "2"
+		case "empty":
+			stranger = enterprise.Principal{}
+		}
+		ctx := enterprise.WithPrincipal(t.Context(), stranger)
+		if _, e := svc.Repo.TaskByID(ctx, gwTaskID); e == nil {
+			t.Fatal("cross-owner read", field)
+		}
+		if _, e := svc.CancelTaskByID(ctx, gwTaskID); e == nil {
+			t.Fatal("cross-owner cancel", field)
+		}
+		if e := svc.Repo.UpdateTask(ctx, gwTaskID, map[string]any{"status": "cancelled"}); e == nil {
+			t.Fatal("cross-owner update", field)
+		}
+		sub, _ := repo.TaskOwner(ctx)
+		rows, e := svc.Repo.ListTasks(ctx, "global", sub, 10)
+		if len(rows) > 0 || field == "empty" && e == nil {
+			t.Fatal("unscoped list", field)
+		}
+	}
+	if _, err := svc.Repo.ListTasks(t.Context(), "global", "", 10); err == nil {
+		t.Fatal("anonymous list")
+	}
 	listed, err := mcp.CallCustomMethod[*mcpclient.TaskListParams, *mcpclient.TaskListResult](context.Background(), sess, "tasks/list", &mcpclient.TaskListParams{})
 	if err != nil || len(listed.Tasks) != 1 || listed.Tasks[0].TaskID != gwTaskID {
 		t.Fatalf("unexpected tasks/list: %+v err=%v", listed, err)

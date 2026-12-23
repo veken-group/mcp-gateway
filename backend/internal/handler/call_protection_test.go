@@ -229,9 +229,11 @@ func TestProtectionConnectAndTotalDeadlines(t *testing.T) {
 			var source model.Server
 			svc.Repo.DB.First(&source)
 			source.URL = &slow.URL
-			connect, total := 40, 200
+			connect, total := 40, 2000
 			if totalWins {
-				connect, total = 200, 40
+				// The total clock starts before the connection phase, including
+				// queue admission and its audit writes.
+				connect, total = 2000, 400
 			}
 			source.Protection = model.CallProtection{ConnectTimeoutMs: intPtr(connect), TotalTimeoutMs: intPtr(total)}
 			if err := svc.Repo.DB.Save(&source).Error; err != nil {
@@ -243,6 +245,9 @@ func TestProtectionConnectAndTotalDeadlines(t *testing.T) {
 				t.Fatal("connection did not time out")
 			}
 			record := protectionRecord(t, svc, "timeout")
+			if totalWins && (int64(record.DurationMs) < int64(total-10) || int64(record.DurationMs) >= int64(connect)) {
+				t.Fatalf("total deadline did not take precedence: %+v", record)
+			}
 			if record.Phase != "connect" || !record.ConnectStarted || record.ExecuteStarted || !record.OutcomeKnown || record.ConnectDurationMs < 20 {
 				t.Fatalf("connect timeout: %+v", record)
 			}
@@ -325,7 +330,11 @@ func TestCircuitExecutionTimeoutsAndBusinessErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			source.URL = &upstream.URL
-			source.Protection = model.CallProtection{ExecuteTimeoutMs: intPtr(30), TotalTimeoutMs: intPtr(1000)}
+			// Only inject a short deadline for the deliberately blocked upstream.
+			// A business error must reach the breaker as an MCP result.
+			if timeout {
+				source.Protection = model.CallProtection{ExecuteTimeoutMs: intPtr(30), TotalTimeoutMs: intPtr(1000)}
+			}
 			if err := svc.Repo.DB.Save(&source).Error; err != nil {
 				t.Fatal(err)
 			}

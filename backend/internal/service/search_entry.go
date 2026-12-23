@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/openapi"
 )
@@ -25,7 +26,7 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 		instructions += "。本入口使用按需搜索模式：先 search_tools，再 describe_tool，最后 execute_tool。不要猜测工具名称；搜索结果是候选，写操作前确认用户意图。"
 	}
 	hub := g.newSubscriptionHub(scope)
-	server := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Title: resolved.Label, Description: resolved.Description, Version: "0.1.0"}, &mcp.ServerOptions{
+	opts := &mcp.ServerOptions{
 		SupportedProtocolVersions: model.SupportedProtocolVersions,
 		Capabilities:              g.buildEntryCapabilities(),
 		Instructions:              instructions,
@@ -34,10 +35,20 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 		},
 		SubscribeHandler:   hub.subscribe,
 		UnsubscribeHandler: hub.unsubscribe,
-	})
+	}
+	if g.EnterpriseCfg.Enabled {
+		opts.SetCacheable = enterprise.PrivateCache
+		opts.CompletionHandler = nil
+		opts.SubscribeHandler = nil
+		opts.UnsubscribeHandler = nil
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "veken-mcp-gateway", Title: resolved.Label, Description: resolved.Description, Version: "0.1.0"}, opts)
 	hub.server = server
 	toolIndex := make(map[string]model.Tool, len(resolved.Tools))
 	if entry.Mode == "search" {
+		for _, tool := range resolved.Tools {
+			toolIndex[tool.GatewayName] = tool
+		}
 		if err := g.addSearchMetaTools(ctx, server, scope); err != nil {
 			return nil, err
 		}
@@ -67,7 +78,11 @@ func (g *Gateway) entryMCPServer(ctx context.Context, scope string) (*mcp.Server
 			})
 		}
 	}
-	g.registerExtensions(server, scope, toolIndex)
+	g.registerExtensions(server, scope, toolIndex, entry.Mode == "search")
+	if g.EnterpriseCfg.Enabled {
+		server.AddReceivingMiddleware(g.discoveryAudit)
+		server.AddReceivingMiddleware(enterprise.FreshIdentity)
+	}
 	return server, nil
 }
 func (g *Gateway) ServerMCPServer(ctx context.Context, id uint) (*mcp.Server, error) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/security"
 	"go.opentelemetry.io/otel/attribute"
@@ -22,15 +23,20 @@ import (
 )
 
 type headersTransport struct {
-	lifetime        context.Context
-	base            http.RoundTripper
-	headers         http.Header
-	serverID        uint
-	generation      uint64
-	oauthCfg        *model.ServerOAuthConfig
-	oauthHTTPClient *http.Client
-	lastStatus      atomic.Int32
-	retryAfter      atomic.Int64
+	lifetime context.Context
+	// SDK cancellation notifications can use detached contexts. While the
+	// session is negotiating they must still obey the connect deadline.
+	handshake         atomic.Pointer[context.Context]
+	base              http.RoundTripper
+	headers           http.Header
+	enterpriseHeaders http.Header
+	origin            string
+	serverID          uint
+	generation        uint64
+	oauthCfg          *model.ServerOAuthConfig
+	oauthHTTPClient   *http.Client
+	lastStatus        atomic.Int32
+	retryAfter        atomic.Int64
 }
 
 type upstreamContext struct{ context.Context }
@@ -48,6 +54,17 @@ func UpstreamContext(ctx context.Context) context.Context {
 }
 
 func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !enterprise.SameOrigin(t.origin, req.URL.String()) {
+		return nil, errors.New("unapproved upstream origin")
+	}
+	if handshake := t.handshake.Load(); handshake != nil {
+		if err := (*handshake).Err(); err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
+		}
+	}
 	requestCtx, cancel := context.WithCancel(req.Context())
 	var stop func() bool
 	if t.lifetime != nil {
@@ -64,19 +81,26 @@ func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	cloned := req.Clone(requestCtx)
 	cloned.Header = req.Header.Clone()
+	cloned.Host = cloned.URL.Host
 	for k, vs := range t.headers {
+		if enterprise.ReservedHeader(k) {
+			cleanup()
+			return nil, errors.New("reserved static header")
+		}
 		cloned.Header[k] = append([]string(nil), vs...)
 	}
-	if t.oauthCfg != nil {
-		tok, err := security.DefaultOAuthManager().Token(requestCtx, t.oauthHTTPClient, t.serverID, t.generation, *t.oauthCfg)
-		if err != nil {
-			cleanup()
-			t.lastStatus.Store(http.StatusUnauthorized)
-			return nil, fmt.Errorf("upstream oauth2 token error: %w", err)
-		}
-		cloned.Header.Set("Authorization", "Bearer "+tok)
-	}
 	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(cloned.Header))
+	var oauth func() (string, error)
+	if t.oauthCfg != nil {
+		oauth = func() (string, error) {
+			return security.DefaultOAuthManager().Token(requestCtx, t.oauthHTTPClient, t.serverID, t.generation, *t.oauthCfg)
+		}
+	}
+	if err := enterprise.ApplyCredentials(cloned.Header, t.enterpriseHeaders, oauth); err != nil {
+		cleanup()
+		t.lastStatus.Store(http.StatusUnauthorized)
+		return nil, fmt.Errorf("upstream credentials: %w", err)
+	}
 	response, err := t.base.RoundTrip(cloned)
 	if err != nil {
 		cleanup()
@@ -101,6 +125,8 @@ func (b *lifetimeBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.
 // ConnectOptions configures optional per-connection forwarding and client capabilities.
 type ConnectOptions struct {
 	ForwardedHeaders       http.Header
+	EnterpriseHeaders      http.Header
+	DisablePooling         bool
 	ClientCapabilities     *mcp.ClientCapabilities
 	DisableMultiRoundTrip  bool
 	ProgressHandler        func(context.Context, *mcp.ProgressNotificationClientRequest)
@@ -174,7 +200,8 @@ func connectWithTransport(ctx context.Context, base http.RoundTripper, server *m
 		}
 	}
 	oauthHC := &http.Client{Transport: base, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	transport := &headersTransport{base: base, headers: headers, lifetime: lifetime, serverID: server.Id, generation: server.HealthGeneration, oauthCfg: oauthCfg, oauthHTTPClient: oauthHC}
+	transport := &headersTransport{origin: *server.URL, base: base, headers: headers, enterpriseHeaders: opts.EnterpriseHeaders.Clone(), lifetime: lifetime, serverID: server.Id, generation: server.HealthGeneration, oauthCfg: oauthCfg, oauthHTTPClient: oauthHC}
+	transport.handshake.Store(&ctx)
 	hc := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	caps := opts.ClientCapabilities
 	if caps == nil {
@@ -243,6 +270,7 @@ func connectWithTransport(ctx context.Context, base http.RoundTripper, server *m
 		session.Close()
 		return nil, transport, &UpstreamError{Category: "protocol", Stage: "connect", Message: "上游协商的 MCP 版本不受支持"}
 	}
+	transport.handshake.Store(nil)
 	return session, transport, nil
 }
 func DiscoverTools(ctx context.Context, server *model.Server) ([]*mcp.Tool, string, error) {

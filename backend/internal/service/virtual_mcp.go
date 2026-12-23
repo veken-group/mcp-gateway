@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"gorm.io/gorm"
@@ -137,6 +138,9 @@ func (s *Gateway) prepareVirtualMCP(ctx context.Context, id uint, in *model.Virt
 		}
 	} else {
 		slug = existing.Slug
+	}
+	if s.EnterpriseCfg.ReservedSlug(slug) {
+		return nil, nil, nil, nil, ConflictError{"reserved demo endpoint"}
 	}
 	enabled := true
 	if existing != nil {
@@ -289,7 +293,7 @@ func (s *Gateway) SaveVirtualMCP(ctx context.Context, id uint, in model.VirtualM
 					"version":     gorm.Expr("version + 1"),
 				})
 			if result.Error != nil {
-				return result.Error
+				return uniqueConflict(result.Error)
 			}
 			if result.RowsAffected == 0 {
 				return ConflictError{"配置已变更，请刷新后重试"}
@@ -498,8 +502,19 @@ func (s *Gateway) VirtualMCPServer(ctx context.Context, slug string) (*mcp.Serve
 	return server, value, err
 }
 
+func isUniqueConstraintErr(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
+	}
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
 func uniqueConflict(err error) error {
-	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+	if isUniqueConstraintErr(err) {
 		return ConflictError{"名称或 slug 已被使用"}
 	}
 	return err

@@ -9,7 +9,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,7 +44,8 @@ func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 
 func newAuthGatewayFixture(t *testing.T, authCfg infra.AuthCfg) (*service.Gateway, *httptest.Server, *atomic.Value) {
 	t.Helper()
-	db, closeDB, err := infradb.ProvideService(&infra.DbCfg{Path: filepath.Join(t.TempDir(), "auth.db")})
+	// Keep handler deadlines independent of disk flush latency. The fixture uses one SQLite connection.
+	db, closeDB, err := infradb.ProvideService(&infra.DbCfg{Path: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,10 +294,11 @@ func TestOAuth2JWTAndCELPolicyEnforcement(t *testing.T) {
 }
 
 func TestUpstreamOAuth2ClientCredentialsInjection(t *testing.T) {
+	access := rand.Text()
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "upstream-oauth-access-token",
+			"access_token": access,
 			"token_type":   "Bearer",
 			"expires_in":   3600,
 		})
@@ -305,7 +306,7 @@ func TestUpstreamOAuth2ClientCredentialsInjection(t *testing.T) {
 	defer tokenSrv.Close()
 
 	svc, gateway, lastAuthHeader := newAuthGatewayFixture(t, infra.AuthCfg{Enabled: false})
-	security.SetDefaultCipher(security.NewCipher("unit-test-master-key"))
+	security.SetDefaultCipher(security.NewCipher(rand.Text()))
 
 	servers, err := svc.Repo.ListServers(context.Background())
 	if err != nil || len(servers) == 0 {
@@ -321,7 +322,7 @@ func TestUpstreamOAuth2ClientCredentialsInjection(t *testing.T) {
 		OAuthConfig: &model.ServerOAuthConfig{
 			TokenURL:     tokenSrv.URL,
 			ClientID:     "gw-client",
-			ClientSecret: "gw-secret",
+			ClientSecret: rand.Text(),
 			Scopes:       []string{"mcp:tools"},
 		},
 	})
@@ -344,7 +345,7 @@ func TestUpstreamOAuth2ClientCredentialsInjection(t *testing.T) {
 	if _, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "sec__read"}); err != nil {
 		t.Fatalf("CallTool failed: %v", err)
 	}
-	if got, _ := lastAuthHeader.Load().(string); got != "Bearer upstream-oauth-access-token" {
+	if got, _ := lastAuthHeader.Load().(string); got != "Bearer "+access {
 		t.Fatalf("expected upstream Authorization Bearer token, got %q", got)
 	}
 }

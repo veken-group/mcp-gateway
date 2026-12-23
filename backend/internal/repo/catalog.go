@@ -343,7 +343,7 @@ type sqlPredicate struct {
 	Args []any
 }
 
-func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPredicate, error) {
+func (d sqlDialect) compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPredicate, error) {
 	if f == nil {
 		return sqlPredicate{SQL: "1 = 1"}, nil
 	}
@@ -353,7 +353,7 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 	if f.And != nil {
 		parts := make([]sqlPredicate, 0, len(f.And))
 		for i := range f.And {
-			p, err := compileCatalogFilter(s, &f.And[i], fmt.Sprintf("%s.and[%d]", path, i))
+			p, err := d.compileCatalogFilter(s, &f.And[i], fmt.Sprintf("%s.and[%d]", path, i))
 			if err != nil {
 				return sqlPredicate{}, err
 			}
@@ -364,7 +364,7 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 	if f.Or != nil {
 		parts := make([]sqlPredicate, 0, len(f.Or))
 		for i := range f.Or {
-			p, err := compileCatalogFilter(s, &f.Or[i], fmt.Sprintf("%s.or[%d]", path, i))
+			p, err := d.compileCatalogFilter(s, &f.Or[i], fmt.Sprintf("%s.or[%d]", path, i))
 			if err != nil {
 				return sqlPredicate{}, err
 			}
@@ -373,7 +373,7 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 		return joinSQL("OR", parts), nil
 	}
 	if f.Not != nil {
-		inner, err := compileCatalogFilter(s, f.Not, path+".not")
+		inner, err := d.compileCatalogFilter(s, f.Not, path+".not")
 		if err != nil {
 			return sqlPredicate{}, err
 		}
@@ -409,7 +409,7 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 		}
 		return sqlPredicate{SQL: "(" + col + " IS NOT NULL AND " + col + " <> '')"}, nil
 	case "between":
-		return compileBetween(field, col, f.Value, path+".value")
+		return d.compileBetween(field, col, f.Value, path+".value")
 	case "in", "not_in":
 		return compileSet(field, col, f.Op, f.Value, path+".value")
 	case "contains", "not_contains", "starts_with", "ends_with":
@@ -433,6 +433,9 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 		if f.Op == "not_contains" {
 			kw = "NOT LIKE"
 		}
+		if d == "postgres" {
+			kw = strings.Replace(kw, "LIKE", "ILIKE", 1)
+		}
 		return sqlPredicate{SQL: col + " " + kw + ` ? ESCAPE '\'`, Args: []any{pattern}}, nil
 	default:
 		val, err := parseFieldValue(field, f.Value, path+".value")
@@ -440,18 +443,18 @@ func compileCatalogFilter(s *catalogSchema, f *query.Filter, path string) (sqlPr
 			return sqlPredicate{}, err
 		}
 		opSQL := map[string]string{"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[f.Op]
-		return comparePredicate(field, col, opSQL, val), nil
+		return d.comparePredicate(field, col, opSQL, val), nil
 	}
 }
 
-func comparePredicate(field catalogField, col, opSQL string, val any) sqlPredicate {
-	if field.Type == "datetime" && !field.UTCStored {
+func (d sqlDialect) comparePredicate(field catalogField, col, opSQL string, val any) sqlPredicate {
+	if d != "postgres" && field.Type == "datetime" && !field.UTCStored {
 		return sqlPredicate{SQL: "julianday(" + col + ") " + opSQL + " julianday(?)", Args: []any{val}}
 	}
 	return sqlPredicate{SQL: col + " " + opSQL + " ?", Args: []any{val}}
 }
 
-func compileBetween(field catalogField, col string, raw json.RawMessage, path string) (sqlPredicate, error) {
+func (d sqlDialect) compileBetween(field catalogField, col string, raw json.RawMessage, path string) (sqlPredicate, error) {
 	var bounds struct {
 		Start        json.RawMessage `json:"start"`
 		End          json.RawMessage `json:"end"`
@@ -478,7 +481,7 @@ func compileBetween(field catalogField, col string, raw json.RawMessage, path st
 		if bounds.IncludeStart == nil || *bounds.IncludeStart {
 			op = ">="
 		}
-		parts = append(parts, comparePredicate(field, col, op, v))
+		parts = append(parts, d.comparePredicate(field, col, op, v))
 	}
 	if len(bytes.TrimSpace(bounds.End)) > 0 {
 		v, err := parseFieldValue(field, bounds.End, path+".end")
@@ -490,7 +493,7 @@ func compileBetween(field catalogField, col string, raw json.RawMessage, path st
 		if bounds.IncludeEnd == nil || *bounds.IncludeEnd {
 			op = "<="
 		}
-		parts = append(parts, comparePredicate(field, col, op, v))
+		parts = append(parts, d.comparePredicate(field, col, op, v))
 	}
 	if startVal != nil && endVal != nil && compareParsed(startVal, endVal) > 0 {
 		return sqlPredicate{}, query.Invalid(path, "range", "起始值不能大于结束值")
@@ -663,7 +666,7 @@ func escapeLike(s string) string {
 	return strings.ReplaceAll(s, `_`, `\_`)
 }
 
-func prepareCatalogQuery(s *catalogSchema, req query.Request) (sqlPredicate, string, query.Page, error) {
+func (d sqlDialect) prepareCatalogQuery(s *catalogSchema, req query.Request) (sqlPredicate, string, query.Page, error) {
 	if err := req.Validate(); err != nil {
 		return sqlPredicate{}, "", query.Page{}, err
 	}
@@ -685,7 +688,7 @@ func prepareCatalogQuery(s *catalogSchema, req query.Request) (sqlPredicate, str
 	if page.Mode == "cursor" {
 		return sqlPredicate{}, "", query.Page{}, query.Invalid("page.mode", "cursor_disabled", "当前仅支持页码分页")
 	}
-	where, err := compileCatalogFilter(s, req.Filter, "filter")
+	where, err := d.compileCatalogFilter(s, req.Filter, "filter")
 	if err != nil {
 		return sqlPredicate{}, "", query.Page{}, err
 	}
@@ -719,7 +722,7 @@ func catalogQuery[T schema.Tabler](
 	req query.Request,
 	source func(*gorm.DB) *gorm.DB,
 ) (*CatalogResult[T], error) {
-	where, orderSQL, page, err := prepareCatalogQuery(s, req)
+	where, orderSQL, page, err := dialect(db).prepareCatalogQuery(s, req)
 	if err != nil {
 		return nil, err
 	}
@@ -730,7 +733,7 @@ func catalogQuery[T schema.Tabler](
 			Size:   page.Size,
 		},
 	}
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = readSnapshot(db.WithContext(ctx), func(tx *gorm.DB) error {
 		makeBase := func() *gorm.DB {
 			return tx.Table("(?) AS "+s.Table, source(tx)).Where(where.SQL, where.Args...)
 		}
@@ -769,7 +772,7 @@ func catalogExport[T schema.Tabler](
 	emit func(T) error,
 ) (int64, error) {
 	req.Page = query.Page{Mode: "offset", Number: 1, Size: 500}
-	where, orderSQL, _, err := prepareCatalogQuery(s, req)
+	where, orderSQL, _, err := dialect(db).prepareCatalogQuery(s, req)
 	if err != nil {
 		return 0, err
 	}
@@ -810,15 +813,15 @@ func catalogExport[T schema.Tabler](
 
 func (r *Gateway) serverSource(tx *gorm.DB) *gorm.DB {
 	fields, args := r.healthSummarySQL(time.Now().UTC())
-	return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || s.id").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,s.auth_type,COALESCE(NULLIF(s.transport_type,''),'streamable_http') AS transport_type,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
+	return tx.Table("mcp_servers s").Joins("LEFT JOIN mcp_server_health_states hs ON hs.server_id=s.id").Joins("LEFT JOIN mcp_search_entries se ON se.scope = 'server:' || CAST(s.id AS TEXT)").Select(`'/mcp/' || COALESCE(NULLIF(s.mcp_alias,''),s.namespace) AS mcp_path, COALESCE(se.mode,'direct') AS tool_mode, COALESCE(se.version,0) AS tool_mode_version,s.publish_mode,s.published_catalog_id,s.latest_catalog_id,s.pending_catalog_id,s.protection,s.health_check_enabled,s.health_check_method,s.auth_type,COALESCE(NULLIF(s.transport_type,''),'streamable_http') AS transport_type,`+fields+`,s.id,s.created_at,s.updated_at,s.deleted_at,s.version,s.name,s.namespace,s.url,s.description,s.enabled,s.status,s.protocol_version,s.last_error,s.last_synced_at,
    (SELECT COUNT(*) FROM mcp_tools t WHERE t.server_id=s.id AND t.deleted_at IS NULL) AS tool_count,
-   CASE WHEN s.headers IS NOT NULL AND s.headers NOT IN ('','{}','null') THEN 1 ELSE 0 END AS has_headers`, args...).Where("s.deleted_at IS NULL")
+   CASE WHEN s.headers IS NOT NULL AND s.headers NOT IN ('','{}','null') THEN TRUE ELSE FALSE END AS has_headers`, args...).Where("s.deleted_at IS NULL")
 }
 
 func (r *Gateway) toolSource(tx *gorm.DB) *gorm.DB {
-	return tx.Table("mcp_tools t").Joins("JOIN mcp_servers s ON s.id=t.server_id AND s.deleted_at IS NULL").Select(`t.id,t.created_at,t.updated_at,t.deleted_at,t.version,t.server_id,s.name AS server_name,t.name,t.gateway_name,t.definition,t.enabled,
-   COALESCE(json_extract(t.definition,'$.description'),'') AS description,
-   CASE WHEN s.enabled AND t.enabled THEN 1 ELSE 0 END AS available`).Where("t.deleted_at IS NULL")
+	return tx.Table("mcp_tools t").Joins("JOIN mcp_servers s ON s.id=t.server_id AND s.deleted_at IS NULL").Select(`t.id,t.created_at,t.updated_at,t.deleted_at,t.version,t.server_id,s.name AS server_name,t.name,t.gateway_name,CASE WHEN ` + dialect(tx).validDefinition() + ` THEN t.definition ELSE '{}' END AS definition,t.enabled,
+   ` + dialect(tx).descriptionSQL() + ` AS description,
+   CASE WHEN s.enabled AND t.enabled THEN TRUE ELSE FALSE END AS available`).Where("t.deleted_at IS NULL")
 }
 
 func (r *Gateway) ServerQuery(ctx context.Context, req query.Request) (*CatalogResult[model.ServerRow], error) {

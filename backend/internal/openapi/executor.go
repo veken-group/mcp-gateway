@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/security"
@@ -70,6 +71,9 @@ func Execute(ctx context.Context, base http.RoundTripper, server *model.Server, 
 	if err != nil {
 		return nil, err
 	}
+	if server == nil || server.URL == nil || !enterprise.SameOrigin(*server.URL, meta.BaseURL) || !strings.HasPrefix(meta.Path, "/") {
+		return nil, fmt.Errorf("unapproved OpenAPI target")
+	}
 	args, err := decodeArguments(arguments)
 	if err != nil {
 		return nil, err
@@ -93,6 +97,9 @@ func Execute(ctx context.Context, base http.RoundTripper, server *model.Server, 
 	parsed, err := url.Parse(baseURL + targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("构造请求地址失败: %w", err)
+	}
+	if !enterprise.SameOrigin(*server.URL, parsed.String()) {
+		return nil, fmt.Errorf("unapproved OpenAPI origin")
 	}
 	q := parsed.Query()
 	for _, qp := range meta.QueryParams {
@@ -140,15 +147,17 @@ func Execute(ctx context.Context, base http.RoundTripper, server *model.Server, 
 		req.Header.Set("Content-Type", mime)
 	}
 	hc := newHTTPClient(base, 30*time.Second)
-	if err := applyServerAuthHeaders(ctx, hc, server, req.Header, forwarded); err != nil {
-		return nil, err
-	}
 	for _, hp := range meta.HeaderParams {
-		if val, exists := args[hp]; exists && val != nil {
+		if enterprise.ReservedHeader(hp) {
+			return nil, fmt.Errorf("reserved OpenAPI header")
+		}
+		if val, ok := args[hp]; ok && val != nil {
 			req.Header.Set(hp, fmt.Sprint(val))
 		}
 	}
-
+	if err := applyServerAuthHeaders(ctx, hc, server, req.Header, forwarded); err != nil {
+		return nil, err
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -187,32 +196,23 @@ func newHTTPClient(base http.RoundTripper, timeout time.Duration) *http.Client {
 }
 
 func applyServerAuthHeaders(ctx context.Context, hc *http.Client, server *model.Server, dst http.Header, forwarded http.Header) error {
+
 	if server.Headers != "" {
 		dec, err := security.DefaultCipher().Decrypt(server.Headers)
 		if err != nil {
 			return fmt.Errorf("解密上游请求头失败: %w", err)
 		}
 		var stored map[string]string
-		if err := json.Unmarshal([]byte(dec), &stored); err == nil {
+		if err := json.Unmarshal([]byte(dec), &stored); err != nil {
+			return err
+		} else {
 			for k, v := range stored {
+				if enterprise.ReservedHeader(k) {
+					return fmt.Errorf("reserved static header")
+				}
 				dst.Set(k, v)
 			}
 		}
-	}
-	if server.AuthType == "oauth2_client_credentials" && server.OAuthConfig != "" {
-		dec, err := security.DefaultCipher().Decrypt(server.OAuthConfig)
-		if err != nil {
-			return fmt.Errorf("解密上游 OAuth2 配置失败: %w", err)
-		}
-		var cfg model.ServerOAuthConfig
-		if err := json.Unmarshal([]byte(dec), &cfg); err != nil {
-			return fmt.Errorf("解析上游 OAuth2 配置失败: %w", err)
-		}
-		tok, err := security.DefaultOAuthManager().Token(ctx, hc, server.Id, server.HealthGeneration, cfg)
-		if err != nil {
-			return err
-		}
-		dst.Set("Authorization", "Bearer "+tok)
 	}
 	allowed := map[string]bool{}
 	for _, h := range server.AllowedParamHeaders {
@@ -227,7 +227,27 @@ func applyServerAuthHeaders(ctx context.Context, hc *http.Client, server *model.
 			dst[k] = append([]string(nil), vs...)
 		}
 	}
-	return nil
+	managed := http.Header{}
+	if up, ok := enterprise.UpstreamHeadersFromContext(ctx); ok {
+		for k, v := range up.Headers {
+			managed.Set(k, v)
+		}
+	}
+	var oauth func() (string, error)
+	if server.AuthType == "oauth2_client_credentials" {
+		oauth = func() (string, error) {
+			dec, err := security.DefaultCipher().Decrypt(server.OAuthConfig)
+			if err != nil {
+				return "", err
+			}
+			var cfg model.ServerOAuthConfig
+			if err := json.Unmarshal([]byte(dec), &cfg); err != nil {
+				return "", err
+			}
+			return security.DefaultOAuthManager().Token(ctx, hc, server.Id, server.HealthGeneration, cfg)
+		}
+	}
+	return enterprise.ApplyCredentials(dst, managed, oauth)
 }
 
 func decodeArguments(raw any) (map[string]any, error) {
@@ -242,7 +262,9 @@ func decodeArguments(raw any) (map[string]any, error) {
 			return map[string]any{}, nil
 		}
 		var out map[string]any
-		if err := json.Unmarshal(v, &out); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(v))
+		dec.UseNumber()
+		if err := dec.Decode(&out); err != nil {
 			return nil, err
 		}
 		return out, nil

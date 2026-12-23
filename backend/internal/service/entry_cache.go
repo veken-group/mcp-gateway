@@ -47,13 +47,13 @@ func (g *Gateway) EntryHandlers(ctx context.Context, scope string) (stateless ht
 	}
 	statelessHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
-		MaxRequestBodyBytes:          1 << 20,
+		MaxRequestBodyBytes:          2 << 20,
 		PropagateRequestCancellation: true,
 	})
 	statefulHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:           false,
 		SessionTimeout:      10 * time.Minute,
-		MaxRequestBodyBytes: 1 << 20,
+		MaxRequestBodyBytes: 2 << 20,
 	})
 
 	g.entryCacheMu.Lock()

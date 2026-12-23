@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,7 +25,8 @@ import (
 
 func newVirtualFixture(t *testing.T) (*service.Gateway, *httptest.Server, *atomic.Int64, *atomic.Int64) {
 	t.Helper()
-	db, closeDB, err := infradb.ProvideService(&infra.DbCfg{Path: filepath.Join(t.TempDir(), "handler.db")})
+	// Keep handler deadlines independent of disk flush latency. The fixture uses one SQLite connection.
+	db, closeDB, err := infradb.ProvideService(&infra.DbCfg{Path: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}

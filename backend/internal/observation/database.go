@@ -30,15 +30,24 @@ func databaseTable(name string) string {
 	}
 }
 
+func databaseSystem(db *gorm.DB) string {
+	name := db.Dialector.Name()
+	if name == "postgres" {
+		return "postgresql"
+	}
+	return name
+}
+
 func (r *Recorder) observeDatabase() error {
 	if !r.cfg.Telemetry.DatabaseEnabled {
 		return nil
 	}
+	system := databaseSystem(r.db)
 	before := func(operation string) func(*gorm.DB) {
 		return func(db *gorm.DB) {
 			parent := db.Statement.Context
 			table := databaseTable(db.Statement.Table)
-			ctx, span := r.telemetry.tracer.Start(parent, operation+" "+table, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.String("db.system.name", "sqlite"), attribute.String("db.operation.name", operation), attribute.String("db.collection.name", table)))
+			ctx, span := r.telemetry.tracer.Start(parent, operation+" "+table, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.String("db.system.name", system), attribute.String("db.operation.name", operation), attribute.String("db.collection.name", table)))
 			db.InstanceSet(queryKey, &queryObservation{ctx: parent, span: span, started: time.Now(), operation: operation, table: table})
 			db.Statement.Context = ctx
 		}
@@ -64,7 +73,7 @@ func (r *Recorder) observeDatabase() error {
 		if errors.Is(db.Error, gorm.ErrRecordNotFound) {
 			status = "not_found"
 		}
-		attrs := []attribute.KeyValue{attribute.String("db.system.name", "sqlite"), attribute.String("db.operation.name", q.operation), attribute.String("db.collection.name", q.table), attribute.String("status", status)}
+		attrs := []attribute.KeyValue{attribute.String("db.system.name", system), attribute.String("db.operation.name", q.operation), attribute.String("db.collection.name", q.table), attribute.String("status", status)}
 		r.telemetry.dbDuration.Record(context.WithoutCancel(ctx), elapsed.Seconds(), metric.WithAttributes(attrs...))
 		q.span.SetAttributes(attribute.Int64("db.response.returned_rows", max(0, db.RowsAffected)))
 		if failed || r.slow(elapsed) {

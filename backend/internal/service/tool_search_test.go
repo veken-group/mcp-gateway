@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -134,10 +135,11 @@ func TestHybridSearchProviderAndFailureFallback(t *testing.T) {
 	s := virtualServiceServer(t, g.Repo.DB, "Commerce", "commerce", true)
 	shipping := virtualServiceTool(t, g.Repo.DB, s, "shipping", true)
 	virtualServiceTool(t, g.Repo.DB, s, "payment", true)
+	key := rand.Text()
 	var embeddingCalls, generationCalls atomic.Int64
 	var fail atomic.Bool
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-credential" {
+		if r.Header.Get("Authorization") != "Bearer "+key {
 			t.Error("wrong credential")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -145,7 +147,7 @@ func TestHybridSearchProviderAndFailureFallback(t *testing.T) {
 			embeddingCalls.Add(1)
 			if fail.Load() {
 				w.WriteHeader(503)
-				fmt.Fprint(w, "secret provider body test-credential")
+				fmt.Fprint(w, "secret provider body "+key)
 				return
 			}
 			var in struct {
@@ -170,7 +172,7 @@ func TestHybridSearchProviderAndFailureFallback(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"purpose":"追踪物流","tags":["物流"],"aliases":["包裹位置"]}`}}}})
 	}))
 	defer provider.Close()
-	key := "test-credential"
+
 	settings, err := g.SaveSearchSettings(ctx, model.SearchSettingsInput{SearchSettings: model.SearchSettings{Embedding: model.SearchProvider{BaseURL: provider.URL + "/v1", Model: "embeddings-v1"}, Generation: model.SearchProvider{BaseURL: provider.URL + "/v1", Model: "drafts"}}, EmbeddingKey: &key, GenerationKey: &key})
 	if err != nil {
 		t.Fatal(err)

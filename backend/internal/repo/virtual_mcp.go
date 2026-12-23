@@ -380,7 +380,7 @@ func (r *Gateway) virtualMCPToolSource(id uint) func(*gorm.DB) *gorm.DB {
 		return tx.Table("mcp_tools t").
 			Joins("JOIN mcp_servers s ON s.id = t.server_id AND s.deleted_at IS NULL").
 			Joins("JOIN mcp_virtual_mcp_sources vs ON vs.virtual_mcp_id = ? AND vs.server_id = t.server_id", id).
-			Select("t.id,t.server_id,s.name AS server_name,s.namespace,t.name,t.gateway_name,COALESCE(json_extract(t.definition,'$.description'),'') AS description,t.enabled,s.enabled AS server_enabled,CASE WHEN s.enabled AND t.enabled THEN 1 ELSE 0 END AS available").
+			Select("t.id,t.server_id,s.name AS server_name,s.namespace,t.name,t.gateway_name,"+dialect(tx).descriptionSQL()+" AS description,t.enabled,s.enabled AS server_enabled,CASE WHEN s.enabled AND t.enabled THEN TRUE ELSE FALSE END AS available").
 			Where("t.deleted_at IS NULL").
 			Where("(vs.mode = ? OR EXISTS (SELECT 1 FROM mcp_virtual_mcp_source_tools st WHERE st.virtual_mcp_id = vs.virtual_mcp_id AND st.server_id = vs.server_id AND st.tool_name = t.name))", model.VirtualMCPSourceModeAll)
 	}

@@ -10,22 +10,13 @@ import (
 
 func bucketKey(i int) string { return strconv.Itoa(i) }
 
-// Raw observation timestamps are UTC. Integer seconds plus the original
-// fractional digits avoid julianday's millisecond rounding at bucket boundaries.
-const bucketSQL = `CAST(((unixepoch(substr(started_at,1,19))-?)*1000000000 +
- CASE WHEN substr(started_at,20,1)='.' THEN CAST(substr(replace(replace(substr(started_at,21),'+00:00',''),'Z','')||'000000000',1,9) AS INTEGER) ELSE 0 END - ?) / ? AS INTEGER)`
-
-func bucketArgs(q model.AnalysisQuery) []any {
-	return []any{q.From.Unix(), int64(q.From.Nanosecond()), q.BucketSeconds * 1000000000}
-}
-
 func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.CallGroup, error) {
 	expr := "'all'"
 	args := []any{}
 	switch kind {
 	case "bucket":
-		expr = "CAST(" + bucketSQL + " AS TEXT)"
-		args = bucketArgs(q)
+		expr, args = dialect(tx).bucketSQL("started_at", q)
+		expr = "CAST(" + expr + " AS TEXT)"
 	case "server":
 		expr = "CAST(server_id AS TEXT)"
 	case "tool":
@@ -33,7 +24,7 @@ func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.Ca
 	}
 	base := callScope(tx, q).Select(expr+` AS group_key,server_id,server_name,gateway_tool_name,status,phase,queue_started,queue_duration_ms,duration_ms,connect_duration_ms,execute_duration_ms,finished_at`, args...)
 	out := []model.CallGroup{}
-	// Nearest-rank percentiles are calculated by SQLite over all retained samples,
+	// Nearest-rank percentiles are calculated by the database over all retained samples,
 	// never by averaging percentiles or sampling a page of records.
 	sql := `WITH f AS (?), ranked AS (
  SELECT group_key,duration_ms,ROW_NUMBER() OVER(PARTITION BY group_key ORDER BY duration_ms) AS rn,COUNT(*) OVER(PARTITION BY group_key) AS n
@@ -45,9 +36,9 @@ func aggregateCalls(tx *gorm.DB, q model.AnalysisQuery, kind string) ([]model.Ca
  MAX(CASE WHEN rn=CAST((n*99+99)/100 AS INTEGER) THEN duration_ms END) AS p99_ms
  FROM ranked GROUP BY group_key)
  SELECT f.group_key AS key,MAX(f.server_id) AS server_id,MAX(f.server_name) AS server_name,MAX(f.gateway_tool_name) AS tool_name,
- COUNT(*) AS total,SUM(status='success') AS success,SUM(status IN ('tool_error','gateway_error','timeout')) AS failed,
- SUM(status='rejected') AS rejected,SUM(status='running') AS running,SUM(status='cancelled') AS cancelled,SUM(status='interrupted') AS interrupted,SUM(status='input_required') AS input_required,
- SUM(finished_at IS NOT NULL AND status NOT IN ('running','interrupted')) AS latency_samples,
+ COUNT(*) AS total,SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS success,SUM(CASE WHEN status IN ('tool_error','gateway_error','timeout') THEN 1 ELSE 0 END) AS failed,
+ SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) AS rejected,SUM(CASE WHEN status='running' THEN 1 ELSE 0 END) AS running,SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END) AS cancelled,SUM(CASE WHEN status='interrupted' THEN 1 ELSE 0 END) AS interrupted,SUM(CASE WHEN status='input_required' THEN 1 ELSE 0 END) AS input_required,
+ SUM(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') THEN 1 ELSE 0 END) AS latency_samples,
  AVG(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') THEN duration_ms END) AS avg_ms,
  AVG(CASE WHEN finished_at IS NOT NULL AND queue_started THEN queue_duration_ms END) AS queue_avg_ms,
  AVG(CASE WHEN finished_at IS NOT NULL AND status NOT IN ('running','interrupted') AND phase IN ('connect','execute') THEN connect_duration_ms END) AS connect_avg_ms,
@@ -97,7 +88,8 @@ func analysisErrorTrend(tx *gorm.DB, q model.AnalysisQuery) ([]model.ErrorPoint,
 		model.ErrorGroup
 	}
 	base := callScope(tx, q).Where("status IN ('tool_error','gateway_error','timeout','rejected','cancelled','interrupted')")
-	err := base.Select(bucketSQL+" AS bucket,status,error_type,COUNT(*) AS count", bucketArgs(q)...).Group("bucket,status,error_type").Order("bucket,error_type").Scan(&rows).Error
+	bucket, args := dialect(tx).bucketSQL("started_at", q)
+	err := base.Select(bucket+" AS bucket,status,error_type,COUNT(*) AS count", args...).Group("bucket,status,error_type").Order("bucket,error_type").Scan(&rows).Error
 	out := make([]model.ErrorPoint, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, model.ErrorPoint{At: q.From.Add(time.Duration(r.Bucket*q.BucketSeconds) * time.Second), ErrorGroup: r.ErrorGroup})

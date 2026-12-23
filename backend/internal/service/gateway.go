@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
@@ -73,6 +74,11 @@ type Gateway struct {
 	cachedPolicies          []model.AccessPolicy
 	cachedPolicyEpoch       uint64
 	policyEpoch             atomic.Uint64
+	EnterpriseCfg           enterprise.Config
+	EnterpriseAuth          *enterprise.EdDSAAuthenticator
+	EnterprisePolicies      *enterprise.PolicyStore
+	EnterpriseCreds         *enterprise.GatewayCredentialProvider
+	BuiltinPolicyMCP        *enterprise.BuiltinPolicyMCP
 }
 
 func (s *Gateway) getPool() *mcpclient.Pool {
@@ -152,12 +158,32 @@ func validateInput(in *model.ServerInput) error {
 			return ValidationError{"请输入完整的 HTTP(S) MCP 地址，凭证请放入请求头"}
 		}
 	}
+	if hasInlineOpenAPI {
+		override := ""
+		if in.OpenAPIBaseURL != nil {
+			override = *in.OpenAPIBaseURL
+		}
+		tools, _, e := openapi.ParseSpec([]byte(*in.OpenAPISpec), in.URL, override)
+		if e != nil {
+			return ValidationError{e.Error()}
+		}
+		if in.URL == "" {
+			meta, e := openapi.ExtractOperationMeta(*tools[0])
+			if e != nil {
+				return e
+			}
+			in.URL = meta.BaseURL
+		}
+	}
+	if enterprise.Origin(in.URL) == "" || in.OpenAPIBaseURL != nil && *in.OpenAPIBaseURL != "" && !enterprise.SameOrigin(in.URL, *in.OpenAPIBaseURL) {
+		return ValidationError{"unapproved server origin"}
+	}
 	if len(in.Description) > 2000 {
 		return ValidationError{"描述不能超过 2000 字节"}
 	}
 	if in.Headers != nil {
 		for k, v := range *in.Headers {
-			if !headerNamePattern.MatchString(k) || strings.ContainsAny(v, "\r\n") {
+			if enterprise.ReservedHeader(k) || !headerNamePattern.MatchString(k) || strings.ContainsAny(v, "\r\n") {
 				return ValidationError{"请求头名称或内容无效"}
 			}
 			lower := strings.ToLower(k)
@@ -195,7 +221,7 @@ func validateInput(in *model.ServerInput) error {
 	}
 	if in.OAuthConfig != nil && in.OAuthConfig.TokenURL != "" {
 		tu, err := url.Parse(strings.TrimSpace(in.OAuthConfig.TokenURL))
-		if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Hostname() == "" {
+		if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Hostname() == "" || tu.User != nil || tu.Fragment != "" {
 			return ValidationError{"OAuth2 Token URL 须为完整的 HTTP(S) 地址"}
 		}
 		in.OAuthConfig.TokenURL = strings.TrimSpace(in.OAuthConfig.TokenURL)
@@ -210,11 +236,36 @@ func validateInput(in *model.ServerInput) error {
 	return nil
 }
 
+func (s *Gateway) validateServerURLsSSRF(ctx context.Context, in model.ServerInput) error {
+	if !s.securityPolicy.BlockPrivateNetworks {
+		return nil
+	}
+	if strings.TrimSpace(in.URL) != "" {
+		if err := s.securityPolicy.ValidateURL(ctx, in.URL); err != nil {
+			return ValidationError{Message: err.Error()}
+		}
+	}
+	if in.OpenAPIBaseURL != nil && strings.TrimSpace(*in.OpenAPIBaseURL) != "" {
+		if err := s.securityPolicy.ValidateURL(ctx, *in.OpenAPIBaseURL); err != nil {
+			return ValidationError{Message: err.Error()}
+		}
+	}
+	if in.OAuthConfig != nil && strings.TrimSpace(in.OAuthConfig.TokenURL) != "" {
+		if err := s.securityPolicy.ValidateURL(ctx, in.OAuthConfig.TokenURL); err != nil {
+			return ValidationError{Message: err.Error()}
+		}
+	}
+	return nil
+}
+
 func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*model.Server, error) {
 	if err := s.validateProtection(in.Protection); err != nil {
 		return nil, err
 	}
 	if err := validateInput(&in); err != nil {
+		return nil, err
+	}
+	if err := s.validateServerURLsSSRF(ctx, in); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -248,6 +299,17 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	if err := s.assignServerMCPPath(ctx, server, id, in); err != nil {
 		return nil, err
 	}
+	reset := id != 0 && bindingChanged(server, in)
+	if reset {
+		server.Headers = "{}"
+		server.OAuthConfig = ""
+		if in.OAuthConfig == nil && in.AuthType == nil {
+			server.AuthType = "none"
+		}
+		if in.OpenAPIBaseURL == nil && server.OpenAPIBaseURL != "" && !enterprise.SameOrigin(in.URL, server.OpenAPIBaseURL) {
+			server.OpenAPIBaseURL = ""
+		}
+	}
 	oldURL := server.URL
 	oldEnabled, oldHealthEnabled, oldHealthMethod := server.Enabled, server.HealthCheckEnabled, server.HealthCheckMethod
 	oldTransportType, oldOpenAPISpec, oldOpenAPIBaseURL := server.TransportType, server.OpenAPISpec, server.OpenAPIBaseURL
@@ -264,7 +326,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		server.OpenAPIBaseURL = *in.OpenAPIBaseURL
 	}
 	specChanged := oldTransportType != server.TransportType || oldOpenAPISpec != server.OpenAPISpec || oldOpenAPIBaseURL != server.OpenAPIBaseURL
-	headersChanged := false
+	headersChanged := reset
 	if in.Headers != nil {
 		oldPlain, decErr := security.DefaultCipher().Decrypt(server.Headers)
 		if decErr != nil {
@@ -275,7 +337,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		if len(*in.Headers) == 0 {
 			newPlain = "{}"
 		}
-		headersChanged = oldPlain != newPlain
+		headersChanged = reset || oldPlain != newPlain
 		if len(*in.Headers) > 0 {
 			enc, err := security.DefaultCipher().Encrypt(newPlain)
 			if err != nil {
@@ -350,7 +412,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 		if err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			requested := server.HealthCheckEnabled
 			if err := tx.WithContext(ctx).Create(server).Error; err != nil {
-				return err
+				return uniqueConflict(err)
 			}
 			if !requested {
 				server.HealthCheckEnabled = false
@@ -365,7 +427,14 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 	} else {
 		// Clear the previous endpoint's directory in the same transaction as the URL change.
 		err := s.Repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if (oldURL != nil && *oldURL != in.URL) || headersChanged || specChanged {
+			if reset || specChanged {
+				if s.EnterpriseCfg.Enabled || s.EnterprisePolicies != nil || tx.Migrator().HasTable(&enterprise.EnterpriseToolPolicy{}) {
+					if err := enterprise.RevokeServerApprovals(tx, in.Namespace); err != nil {
+						return err
+					}
+				}
+			}
+			if reset || (oldURL != nil && *oldURL != in.URL) || headersChanged || specChanged {
 				if err := seedCatalogBaseline(tx, server); err != nil {
 					return err
 				}
@@ -384,7 +453,7 @@ func (s *Gateway) Save(ctx context.Context, id uint, in model.ServerInput) (*mod
 			}
 			result := tx.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{"mcp_alias": server.MCPAlias, "publish_mode": server.PublishMode, "published_catalog_id": server.PublishedCatalogId, "latest_catalog_id": server.LatestCatalogId, "pending_catalog_id": server.PendingCatalogId, "name": in.Name, "url": in.URL, "description": in.Description, "enabled": server.Enabled, "headers": server.Headers, "auth_type": server.AuthType, "transport_type": server.TransportType, "openapi_spec": server.OpenAPISpec, "openapi_base_url": server.OpenAPIBaseURL, "oauth_config": server.OAuthConfig, "status": server.Status, "last_error": server.LastError, "last_synced_at": server.LastSyncedAt, "protocol_version": server.ProtocolVersion, "health_check_enabled": server.HealthCheckEnabled, "health_check_method": server.HealthCheckMethod, "health_generation": server.HealthGeneration, "protection": protectionJSON(server.Protection), "allowed_param_headers": protectionJSON(server.AllowedParamHeaders)}).Error
 			if result != nil {
-				return result
+				return uniqueConflict(result)
 			}
 			if err := saveServerToolMode(ctx, tx, server.Id, in); err != nil {
 				return err
@@ -457,6 +526,9 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 	if err := validateInput(&in); err != nil {
 		return 0, "", err
 	}
+	if err := s.validateServerURLsSSRF(ctx, in); err != nil {
+		return 0, "", err
+	}
 	server := &model.Server{URL: &in.URL, Headers: "{}"}
 	if id != 0 {
 		stored, err := s.Repo.Server(ctx, id)
@@ -466,12 +538,16 @@ func (s *Gateway) Test(ctx context.Context, id uint, in model.ServerInput) (int,
 		if err != nil {
 			return 0, "", err
 		}
-		server.Headers = stored.Headers
-		server.AuthType = stored.AuthType
+		if !bindingChanged(stored, in) {
+			server.Headers = stored.Headers
+			server.OAuthConfig = stored.OAuthConfig
+			server.AuthType = stored.AuthType
+		}
 		server.TransportType = stored.TransportType
 		server.OpenAPISpec = stored.OpenAPISpec
-		server.OpenAPIBaseURL = stored.OpenAPIBaseURL
-		server.OAuthConfig = stored.OAuthConfig
+		if enterprise.SameOrigin(in.URL, stored.OpenAPIBaseURL) {
+			server.OpenAPIBaseURL = stored.OpenAPIBaseURL
+		}
 	}
 	if in.Headers != nil {
 		b, _ := json.Marshal(*in.Headers)
@@ -658,11 +734,36 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	if request.Extra != nil {
 		forwarded = request.Extra.Header
 	}
+	var enterpriseUpHeaders http.Header
+	var disablePooling bool
+	if s.EnterpriseCfg.Enabled && s.EnterpriseCreds == nil {
+		return nil, ErrForbidden
+	}
+	if s.EnterpriseCreds != nil {
+		if ep, ok := enterprise.PrincipalFromContext(ctx); ok {
+			upHeaders, disablePool, credErr := s.resolveEnterpriseUpstreamHeaders(ctx, ep, server, tool, virtual)
+			if credErr != nil {
+				outcome = protection.Failed
+				return nil, fmt.Errorf("resolve upstream enterprise credentials: %w", credErr)
+			}
+			disablePooling = disablePool
+			if len(upHeaders.Headers) > 0 {
+				ctx = enterprise.WithUpstreamHeaders(ctx, upHeaders)
+				enterpriseUpHeaders = http.Header{}
+				for k, v := range upHeaders.Headers {
+					enterpriseUpHeaders.Set(k, v)
+				}
+			}
+		}
+	}
 	if server.TransportType == "openapi" {
 		var def mcp.Tool
 		if err := json.Unmarshal([]byte(tool.Definition), &def); err != nil {
 			outcome = protection.Failed
 			return nil, fmt.Errorf("解析 OpenAPI 工具定义失败: %w", err)
+		}
+		if err := s.dispatchGate(ctx, tool, request); err != nil {
+			return nil, err
 		}
 		s.Calls.Connected(ctx, 0)
 		callCtx, callCancel := context.WithTimeout(ctx, time.Duration(policy.ExecuteTimeoutMs)*time.Millisecond)
@@ -691,7 +792,7 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	connectStart := time.Now()
 	connectCtx, connectCancel := context.WithTimeout(ctx, time.Duration(policy.ConnectTimeoutMs)*time.Millisecond)
 	connectCtx, connectSpan := s.Calls.Phase(connectCtx, "mcp.upstream.connect")
-	session, releaseSession, err := s.acquireSessionWithProgress(connectCtx, ctx, server, forwarded, request.Params.Meta, request.Session, request.Params.GetProgressToken())
+	session, releaseSession, err := s.acquireSessionWithEnterprise(connectCtx, ctx, server, forwarded, enterpriseUpHeaders, disablePooling, request.Params.Meta, request.Session, request.Params.GetProgressToken())
 	connectCancel()
 	observation.EndPhase(connectSpan, err)
 	if err != nil {
@@ -704,6 +805,9 @@ func (s *Gateway) routeToolCall(ctx context.Context, request *mcp.CallToolReques
 	sessionHealthy := false
 	defer func() { releaseSession(sessionHealthy) }()
 	s.Calls.Connected(ctx, time.Since(connectStart))
+	if err := s.dispatchGate(ctx, tool, request); err != nil {
+		return nil, err
+	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("mcp.protocol.version", session.InitializeResult().ProtocolVersion))
 	callCtx, callCancel := context.WithTimeout(ctx, time.Duration(policy.ExecuteTimeoutMs)*time.Millisecond)
 	defer callCancel()
@@ -817,4 +921,28 @@ func validateElicitationResult(result *mcp.CallToolResult) error {
 		}
 	}
 	return nil
+}
+
+// Inherit only within the same approved endpoint and OAuth client binding.
+func bindingChanged(stored *model.Server, in model.ServerInput) bool {
+	if stored.URL == nil || *stored.URL != in.URL || !enterprise.SameOrigin(*stored.URL, in.URL) {
+		return true
+	}
+	if in.OpenAPIBaseURL != nil && *in.OpenAPIBaseURL != stored.OpenAPIBaseURL {
+		return true
+	}
+	if stored.OpenAPIBaseURL != "" && !enterprise.SameOrigin(in.URL, stored.OpenAPIBaseURL) {
+		return true
+	}
+	if in.OAuthConfig != nil {
+		var prev model.ServerOAuthConfig
+		raw, err := security.DefaultCipher().Decrypt(stored.OAuthConfig)
+		if err != nil || raw != "" && json.Unmarshal([]byte(raw), &prev) != nil {
+			return true
+		}
+		if prev.TokenURL != in.OAuthConfig.TokenURL || prev.ClientID != in.OAuthConfig.ClientID {
+			return true
+		}
+	}
+	return false
 }

@@ -19,11 +19,13 @@ import (
 )
 
 func TestCipherEncryptDecryptAndPlaintextCompat(t *testing.T) {
-	c := NewCipher("test-master-secret-key")
+	c := NewCipher(rand.Text())
+	fixture := `{"Authorization":"Bearer ` + rand.Text() + `"}`
+	old := `{"X-Api-Key":"` + rand.Text() + `"}`
 	if !c.Enabled() {
 		t.Fatal("expected cipher to be enabled")
 	}
-	enc, err := c.Encrypt(`{"Authorization":"Bearer secret-123"}`)
+	enc, err := c.Encrypt(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,17 +33,17 @@ func TestCipherEncryptDecryptAndPlaintextCompat(t *testing.T) {
 		t.Fatalf("expected encrypted prefix, got %q", enc)
 	}
 	plain, err := c.Decrypt(enc)
-	if err != nil || plain != `{"Authorization":"Bearer secret-123"}` {
+	if err != nil || plain != fixture {
 		t.Fatalf("decrypt = %q, err = %v", plain, err)
 	}
 
 	// Historical plaintext values remain readable.
-	legacy, err := c.Decrypt(`{"X-Api-Key":"legacy"}`)
-	if err != nil || legacy != `{"X-Api-Key":"legacy"}` {
+	legacy, err := c.Decrypt(old)
+	if err != nil || legacy != old {
 		t.Fatalf("legacy decrypt = %q, err = %v", legacy, err)
 	}
 
-	wrong := NewCipher("other-master-key")
+	wrong := NewCipher(rand.Text())
 	if _, err := wrong.Decrypt(enc); err == nil {
 		t.Fatal("expected decryption with wrong key to fail")
 	}
@@ -176,7 +178,7 @@ func TestOAuthTokenManagerClientCredentials(t *testing.T) {
 	cfg := model.ServerOAuthConfig{
 		TokenURL:     tokenSrv.URL,
 		ClientID:     "cid",
-		ClientSecret: "csec",
+		ClientSecret: rand.Text(),
 		Scopes:       []string{"mcp:tools"},
 	}
 	t1, err := mgr.Token(context.Background(), nil, 42, 1, cfg)
@@ -191,5 +193,15 @@ func TestOAuthTokenManagerClientCredentials(t *testing.T) {
 	t3, err := mgr.Token(context.Background(), nil, 42, 1, cfg)
 	if err != nil || t3 != "tok-2" || hits.Load() != 2 {
 		t.Fatalf("expected refreshed token after evict, got t3=%q hits=%d err=%v", t3, hits.Load(), err)
+	}
+}
+
+func TestCELRuntimeErrorsDeny(t *testing.T) {
+	e := NewPolicyEngine()
+	for _, effect := range []string{"allow", "deny"} {
+		ok, _, err := e.Evaluate([]model.AccessPolicy{{Enabled: true, Effect: effect, Expression: `principal.claims.absent == "missing"`}}, EvalInput{})
+		if err == nil || ok {
+			t.Fatal(effect, "failed open")
+		}
 	}
 }

@@ -20,7 +20,7 @@ func TestNetworkPolicyValidateIP(t *testing.T) {
 		t.Fatalf("expected open policy to allow loopback, got %v", err)
 	}
 
-	strictPolicy, err := ParseNetworkPolicy(true, []string{"10.20.0.0/16"})
+	strictPolicy, err := ParseNetworkPolicy(true, []string{"100.64.0.0/16:443"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,11 +31,11 @@ func TestNetworkPolicyValidateIP(t *testing.T) {
 		{"127.0.0.1", true},
 		{"::1", true},
 		{"169.254.169.254", true},
-		{"192.168.1.10", true},
-		{"172.16.5.4", true},
+		{"127.0.0.10", true},
+		{"fd00::4", true},
 		{"100.64.0.1", true},
 		{"fc00::1", true},
-		{"10.20.1.5", false},
+		{"100.64.1.5", true},
 		{"8.8.8.8", false},
 	}
 	for _, tc := range cases {
@@ -73,5 +73,31 @@ func TestSSRFBlocksLoopbackHTTPTransport(t *testing.T) {
 	var ue *UpstreamError
 	if !errors.As(err, &ue) || ue.Category != "security" {
 		t.Fatalf("expected security UpstreamError, got %v", err)
+	}
+}
+
+func TestOriginAndPortDialPolicy(t *testing.T) {
+	for _, raw := range []string{"127.0.0.2", "192.0.2.0/24", "example.org", "http://docs", "http://docs:80/path", "192.0.2.1:0"} {
+		if _, e := ParseNetworkPolicy(true, []string{raw}); e == nil {
+			t.Fatal(raw)
+		}
+	}
+	p, e := ParseNetworkPolicy(true, []string{"100.64.0.0/16:443", "https://127.0.0.1:8818", "127.0.0.2:9012"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, url := range []string{"https://100.64.1.1", "https://127.0.0.1:8818", "http://127.0.0.2:9012"} {
+		if e := p.ValidateURL(t.Context(), url); e != nil {
+			t.Fatal(url, e)
+		}
+	}
+	for _, url := range []string{"http://100.64.1.1", "http://127.0.0.1:8818", "http://127.0.0.2:9013"} {
+		if e := p.ValidateURL(t.Context(), url); !errors.Is(e, ErrBlockedNetwork) {
+			t.Fatal(url, e)
+		}
+	}
+	tr := p.NewHTTPTransport()
+	if _, e := tr.DialContext(t.Context(), "tcp", "127.0.0.1:8818"); !errors.Is(e, ErrBlockedNetwork) {
+		t.Fatal(e)
 	}
 }

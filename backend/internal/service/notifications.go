@@ -311,7 +311,7 @@ func (n *NotificationWorker) collect(ctx context.Context) error {
 		}
 		// Completion order may differ from ID order; a receipt avoids losing late completions.
 		var syncs []model.ToolSyncRecord
-		if err := tx.Where("finished_at>=? AND status IN ('success','failed','error') AND NOT EXISTS (SELECT 1 FROM mcp_notification_receipts WHERE key='sync:'||mcp_tool_sync_records.id)", syncCursor.Since).Order("finished_at,id").Limit(500).Find(&syncs).Error; err != nil {
+		if err := tx.Where("finished_at>=? AND status IN ('success','failed','error') AND NOT EXISTS (SELECT 1 FROM mcp_notification_receipts WHERE key='sync:'||CAST(mcp_tool_sync_records.id AS TEXT))", syncCursor.Since).Order("finished_at,id").Limit(500).Find(&syncs).Error; err != nil {
 			return err
 		}
 		for _, e := range syncs {

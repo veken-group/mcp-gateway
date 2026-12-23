@@ -120,6 +120,17 @@ func makePoolKey(server *model.Server, opts ConnectOptions) poolKey {
 // Acquire returns a connected ClientSession and a release callback.
 // Callers must pass healthy=true when the session can be returned to the pool.
 func (p *Pool) Acquire(ctx context.Context, server *model.Server, opts ConnectOptions) (*mcp.ClientSession, func(healthy bool), error) {
+	// Never pool upstream sessions carrying per-request/per-user enterprise assertions.
+	if opts.DisablePooling || len(opts.EnterpriseHeaders) > 0 {
+		sess, err := p.ConnectUncached(ctx, context.Background(), server, opts)
+		if err != nil {
+			return nil, func(bool) {}, err
+		}
+		var once sync.Once
+		return sess, func(bool) {
+			once.Do(func() { _ = sess.Close() })
+		}, nil
+	}
 	key := makePoolKey(server, opts)
 	var reused *mcp.ClientSession
 	var expired []*mcp.ClientSession

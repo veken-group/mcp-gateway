@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -114,10 +115,11 @@ paths:
 }
 
 func TestOpenAPIExecuteREST(t *testing.T) {
-	security.SetDefaultCipher(security.NewCipher("openapi-test-key"))
+	key := rand.Text()
+	security.SetDefaultCipher(security.NewCipher(rand.Text()))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/items/a%2Fb" || r.URL.RawPath == "/v1/items/a%2Fb" || r.URL.Path == "/v1/items/a/b" {
-			if r.Header.Get("X-API-Key") != "secret-token" {
+			if r.Header.Get("X-API-Key") != key {
 				http.Error(w, "missing api key", http.StatusUnauthorized)
 				return
 			}
@@ -168,8 +170,8 @@ func TestOpenAPIExecuteREST(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseSpec failed: %v", err)
 	}
-	encHeaders, _ := security.DefaultCipher().Encrypt(`{"X-API-Key":"secret-token"}`)
-	modelSrv := &model.Server{
+	encHeaders, _ := security.DefaultCipher().Encrypt(`{"X-API-Key":"` + key + `"}`)
+	modelSrv := &model.Server{URL: &srv.URL,
 		TransportType: "openapi",
 		Headers:       encHeaders,
 	}

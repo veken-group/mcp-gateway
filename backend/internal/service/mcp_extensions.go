@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
+	"github.com/veken/veken-mcp-gateway/internal/repo"
 	"maps"
 	"net/http"
 	"slices"
@@ -203,6 +205,9 @@ func capabilitiesFromRequest(meta mcp.Meta, session *mcp.ServerSession) *mcp.Cli
 }
 
 func (g *Gateway) buildEntryCapabilities() *mcp.ServerCapabilities {
+	if g.EnterpriseCfg.Enabled {
+		return &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+	}
 	caps := &mcp.ServerCapabilities{
 		Tools:       &mcp.ToolCapabilities{},
 		Resources:   &mcp.ResourceCapabilities{Subscribe: true},
@@ -641,8 +646,14 @@ func (g *Gateway) getPromptRouted(ctx context.Context, scope string, req *mcp.Ge
 }
 
 func (g *Gateway) acquireSessionWithProgress(connectCtx, notifyCtx context.Context, srv *model.Server, forwarded http.Header, meta mcp.Meta, downstream *mcp.ServerSession, progressToken any) (*mcp.ClientSession, func(bool), error) {
+	return g.acquireSessionWithEnterprise(connectCtx, notifyCtx, srv, forwarded, nil, false, meta, downstream, progressToken)
+}
+
+func (g *Gateway) acquireSessionWithEnterprise(connectCtx, notifyCtx context.Context, srv *model.Server, forwarded http.Header, enterpriseHeaders http.Header, disablePooling bool, meta mcp.Meta, downstream *mcp.ServerSession, progressToken any) (*mcp.ClientSession, func(bool), error) {
 	opts := mcpclient.ConnectOptions{
 		ForwardedHeaders:      forwarded,
+		EnterpriseHeaders:     enterpriseHeaders,
+		DisablePooling:        disablePooling,
 		ClientCapabilities:    capabilitiesFromRequest(meta, downstream),
 		DisableMultiRoundTrip: true,
 	}
@@ -678,31 +689,36 @@ func (g *Gateway) newSubscriptionHub(scope string) *entrySubscriptionHub {
 	}
 }
 
-func (g *Gateway) registerExtensions(server *mcp.Server, scope string, toolIndex map[string]model.Tool) {
-	// Custom methods for Skills (#8) and Tasks (#10).
-	_ = mcp.AddReceivingCustomMethod(server, "skills/list", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.SkillsListParams) (*mcpclient.SkillsListResult, error) {
-		return g.listSkillsAggregated(ctx, scope)
-	})
-	_ = mcp.AddReceivingCustomMethod(server, "skills/get", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.SkillsGetParams) (*mcpclient.SkillsGetResult, error) {
-		return g.getSkillRouted(ctx, scope, params)
-	})
-	_ = mcp.AddReceivingCustomMethod(server, "tasks/get", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskGetParams) (*mcpclient.TaskInfo, error) {
-		return g.getTaskRouted(ctx, scope, params)
-	})
-	_ = mcp.AddReceivingCustomMethod(server, "tasks/list", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskListParams) (*mcpclient.TaskListResult, error) {
-		return g.listTasksScoped(ctx, scope, params)
-	})
-	_ = mcp.AddReceivingCustomMethod(server, "tasks/result", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskResultParams) (*mcpclient.TaskResultResponse, error) {
-		return g.getTaskResultRouted(ctx, scope, params)
-	})
-	_ = mcp.AddReceivingCustomMethod(server, "tasks/cancel", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskCancelParams) (*mcpclient.TaskInfo, error) {
-		return g.cancelTaskRouted(ctx, scope, params)
-	})
+func (g *Gateway) registerExtensions(server *mcp.Server, scope string, toolIndex map[string]model.Tool, searchMode bool) {
+	if !g.EnterpriseCfg.Enabled {
+		// Custom methods for Skills (#8) and Tasks (#10).
+		_ = mcp.AddReceivingCustomMethod(server, "skills/list", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.SkillsListParams) (*mcpclient.SkillsListResult, error) {
+			return g.listSkillsAggregated(ctx, scope)
+		})
+		_ = mcp.AddReceivingCustomMethod(server, "skills/get", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.SkillsGetParams) (*mcpclient.SkillsGetResult, error) {
+			return g.getSkillRouted(ctx, scope, params)
+		})
+		_ = mcp.AddReceivingCustomMethod(server, "tasks/get", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskGetParams) (*mcpclient.TaskInfo, error) {
+			return g.getTaskRouted(ctx, scope, params)
+		})
+		_ = mcp.AddReceivingCustomMethod(server, "tasks/list", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskListParams) (*mcpclient.TaskListResult, error) {
+			return g.listTasksScoped(ctx, scope, params)
+		})
+		_ = mcp.AddReceivingCustomMethod(server, "tasks/result", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskResultParams) (*mcpclient.TaskResultResponse, error) {
+			return g.getTaskResultRouted(ctx, scope, params)
+		})
+		_ = mcp.AddReceivingCustomMethod(server, "tasks/cancel", func(ctx context.Context, ss *mcp.ServerSession, params *mcpclient.TaskCancelParams) (*mcpclient.TaskInfo, error) {
+			return g.cancelTaskRouted(ctx, scope, params)
+		})
 
+	}
 	// Middleware registration order (last registered runs outermost first):
 	// 1. Extension & authz filtering middleware
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if g.EnterpriseCfg.Enabled && enterprise.UngovernedMethod(method) {
+				return nil, &jsonrpc.Error{Code: -32601, Message: "method disabled"}
+			}
 			extra := req.GetExtra()
 			switch method {
 			case "resources/list":
@@ -730,14 +746,31 @@ func (g *Gateway) registerExtensions(server *mcp.Server, scope string, toolIndex
 				return res, err
 			}
 			list, ok := res.(*mcp.ListToolsResult)
-			if !ok || list == nil || len(list.Tools) == 0 || len(toolIndex) == 0 {
+			if !ok || list == nil || len(list.Tools) == 0 {
 				return res, err
+			}
+			if g.EnterpriseCfg.Enabled {
+				return g.filterEnterpriseList(ctx, list, toolIndex, searchMode)
+			}
+			// Search handlers are generated locally. Advertise them only when the
+			// current caller can discover at least one real tool in this entry.
+			visibleSearch := false
+			if searchMode {
+				for _, meta := range toolIndex {
+					ns, _, _ := strings.Cut(meta.GatewayName, "__")
+					if g.AuthorizeTool(ctx, scope, meta.ServerId, ns, meta.GatewayName, meta.Name, parseToolAnnotations(meta.Definition), "list") == nil {
+						visibleSearch = true
+						break
+					}
+				}
 			}
 			filtered := make([]*mcp.Tool, 0, len(list.Tools))
 			for _, t := range list.Tools {
 				meta, found := toolIndex[t.Name]
 				if !found {
-					filtered = append(filtered, t)
+					if visibleSearch && (t.Name == "search_tools" || t.Name == "describe_tool" || t.Name == "execute_tool") {
+						filtered = append(filtered, t)
+					}
 					continue
 				}
 				ns, _, _ := strings.Cut(meta.GatewayName, "__")
@@ -897,9 +930,12 @@ func (g *Gateway) maybeRecordTaskResult(ctx context.Context, scope string, serve
 		}
 	}
 	gatewayTaskID := "tsk_" + rand.Text()
-	principalSub := ""
-	if p, ok := security.PrincipalFromContext(ctx); ok && p != nil {
-		principalSub = p.Subject
+	principalSub, ownerErr := repo.TaskOwner(ctx)
+	if g.EnterpriseCfg.Enabled || ownerErr != nil {
+		delete(result.Meta, ExtensionTasks)
+		delete(result.Meta, "io.modelcontextprotocol/related-task")
+		delete(result.Meta, "task")
+		return
 	}
 	var resultJSON string
 	if !hasTask {
@@ -930,6 +966,7 @@ func (g *Gateway) maybeRecordTaskResult(ctx context.Context, scope string, serve
 	}
 	rewriteTaskMetaField(meta, "io.modelcontextprotocol/related-task", gatewayTaskID)
 	rewriteTaskMetaField(meta, "task", gatewayTaskID)
+	rewriteTaskMetaField(meta, ExtensionTasks, gatewayTaskID)
 	if !hasTask {
 		meta[ExtensionTasks] = map[string]any{"taskId": gatewayTaskID, "status": status}
 	}
@@ -996,11 +1033,6 @@ func (g *Gateway) authorizeTask(ctx context.Context, scope, taskID string) (*mod
 	if scope != "" && task.Scope != scope {
 		return nil, &jsonrpc.Error{Code: -32003, Message: "无权访问其他入口的任务"}
 	}
-	if g.AuthCfg.Enabled {
-		if p, ok := security.PrincipalFromContext(ctx); ok && task.PrincipalSubject != "" && p.Subject != task.PrincipalSubject {
-			return nil, &jsonrpc.Error{Code: -32003, Message: "无权访问其他主体的任务"}
-		}
-	}
 	return task, nil
 }
 
@@ -1058,11 +1090,9 @@ func (g *Gateway) getTaskRouted(ctx context.Context, scope string, params *mcpcl
 }
 
 func (g *Gateway) listTasksScoped(ctx context.Context, scope string, _ *mcpclient.TaskListParams) (*mcpclient.TaskListResult, error) {
-	principalSub := ""
-	if g.AuthCfg.Enabled {
-		if p, ok := security.PrincipalFromContext(ctx); ok && p != nil {
-			principalSub = p.Subject
-		}
+	principalSub, ownerErr := repo.TaskOwner(ctx)
+	if ownerErr != nil {
+		return nil, ownerErr
 	}
 	rows, err := g.Repo.ListTasks(ctx, scope, principalSub, 100)
 	if err != nil {
@@ -1156,7 +1186,9 @@ func (g *Gateway) cancelTaskRouted(ctx context.Context, scope string, params *mc
 		}
 		release(healthy)
 	}
-	_ = g.Repo.UpdateTask(ctx, task.TaskID, map[string]any{"status": "cancelled"})
+	if err := g.Repo.UpdateTask(ctx, task.TaskID, map[string]any{"status": "cancelled"}); err != nil {
+		return nil, err
+	}
 	if out == nil {
 		out = &mcpclient.TaskInfo{
 			TaskID:    task.TaskID,

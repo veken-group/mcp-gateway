@@ -5,7 +5,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const syncSelect = `COUNT(*) AS total,SUM(status='success') AS success,SUM(status IN ('error','interrupted')) AS failed,SUM(status='running') AS running,
+const syncSelect = `COUNT(*) AS total,SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS success,SUM(CASE WHEN status IN ('error','interrupted') THEN 1 ELSE 0 END) AS failed,SUM(CASE WHEN status='running' THEN 1 ELSE 0 END) AS running,
  AVG(CASE WHEN finished_at IS NOT NULL AND status<>'interrupted' THEN duration_ms END) AS avg_ms,
  COALESCE(SUM(CASE WHEN status='success' THEN added ELSE 0 END),0) AS added,
  COALESCE(SUM(CASE WHEN status='success' THEN updated ELSE 0 END),0) AS updated,
@@ -23,7 +23,8 @@ func analysisSync(tx *gorm.DB, q model.AnalysisQuery) (model.SyncAnalysis, error
 		model.SyncStats
 	}
 	rows := []row{}
-	if e := base().Select(bucketSQL+" AS bucket,"+syncSelect, bucketArgs(q)...).Group("bucket").Scan(&rows).Error; e != nil {
+	bucket, args := dialect(tx).bucketSQL("started_at", q)
+	if e := base().Select(bucket+" AS bucket,"+syncSelect, args...).Group("bucket").Scan(&rows).Error; e != nil {
 		return out, e
 	}
 	by := map[int]model.SyncStats{}

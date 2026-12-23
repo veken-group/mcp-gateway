@@ -4,7 +4,7 @@ import "time"
 
 // Observations are separate from Server's optimistic edit version.
 type ServerHealthState struct {
-	ServerId            uint       `json:"serverId" gorm:"primaryKey"`
+	ServerId            uint       `json:"serverId" gorm:"primaryKey;autoIncrement:false"`
 	HealthGeneration    uint64     `json:"-"`
 	MonitorRunId        string     `json:"-"`
 	ObservationSequence uint64     `json:"-"`

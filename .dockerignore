@@ -1,0 +1,10 @@
+.git
+.gitignore
+frontend
+scripts
+docs
+node_modules
+backend/.data
+*.db
+*.db-wal
+*.db-shm

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"gorm.io/gorm"
@@ -91,6 +92,37 @@ func (s *Gateway) ExecuteToolTest(ctx context.Context, in model.ToolTestInput) (
 		}
 		if err = validateToolTestArguments(current.Definition, in.Arguments); err != nil {
 			return nil, err
+		}
+		if s.EnterpriseCfg.Enabled {
+			ep, ok := enterprise.PrincipalFromContext(ctx)
+			if !ok {
+				return nil, ErrUnauthorized
+			}
+			slug := ""
+			if virtual != nil {
+				slug = virtual.Slug
+			} else if server.Namespace != nil {
+				slug = *server.Namespace
+			}
+			canon, digest := enterprise.CanonicalizeJSON(in.Arguments)
+			inv := enterprise.ToolInvocation{
+				VirtualMCPSlug:   slug,
+				Namespace:        valueOrEmpty(server.Namespace),
+				RawToolName:      current.Name,
+				GatewayToolName:  current.GatewayName,
+				ToolRevision:     toolFingerprint(*current),
+				CanonicalArgs:    canon,
+				ArgsDigestSHA256: digest,
+			}
+			if s.EnterprisePolicies != nil {
+				dec, authErr := s.EnterprisePolicies.AuthorizeInvocation(ctx, ep, inv)
+				if authErr != nil {
+					return nil, authErr
+				}
+				if !dec.Allowed {
+					return nil, ValidationError{Message: fmt.Sprintf("enterprise policy denied (%s): %s", dec.ReasonCode, dec.Detail)}
+				}
+			}
 		}
 		return s.routeToolCall(ctx, request, *current, server, virtual)
 	})(ctx, "tools/call", request)

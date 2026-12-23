@@ -107,7 +107,7 @@ func (r *Gateway) HealthReason(server *model.Server, state *model.ServerHealthSt
 	return ""
 }
 func (r *Gateway) healthSummarySQL(now time.Time) (string, []any) {
-	reason := `CASE WHEN s.enabled=0 THEN 'service_disabled' WHEN ?=0 OR s.health_check_enabled=0 THEN 'monitor_paused' WHEN hs.server_id IS NULL OR hs.health_generation<>s.health_generation THEN 'config_changed' WHEN hs.monitor_run_id<>? OR hs.last_checked_at IS NULL THEN 'new_run' WHEN hs.fresh_until IS NULL OR hs.fresh_until<=? THEN 'stale' ELSE '' END`
+	reason := `CASE WHEN NOT s.enabled THEN 'service_disabled' WHEN NOT ? OR NOT s.health_check_enabled THEN 'monitor_paused' WHEN hs.server_id IS NULL OR hs.health_generation<>s.health_generation THEN 'config_changed' WHEN hs.monitor_run_id<>? OR hs.last_checked_at IS NULL THEN 'new_run' WHEN hs.fresh_until IS NULL OR hs.fresh_until<=? THEN 'stale' ELSE '' END`
 	args := []any{r.HealthCfg.Enabled, r.HealthRunId, now}
 	return `CASE WHEN (` + reason + `)='' THEN COALESCE(hs.status,'unknown') ELSE 'unknown' END AS health_status,` + reason + ` AS health_display_reason,hs.last_checked_at AS last_health_checked_at`, append(append([]any{}, args...), args...)
 }

@@ -12,20 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/veken/veken-mcp-gateway/internal/mcpclient"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 )
-
-var searchProviderClient = &http.Client{
-	Timeout: searchProviderTimeout,
-	Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: searchProviderTimeout}).DialContext,
-		TLSHandshakeTimeout: 5 * time.Second,
-		IdleConnTimeout:     searchProviderTimeout,
-		MaxIdleConns:        20,
-	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
 
 func searchProviderError(caller, request context.Context, err error) error {
 	if caller.Err() != nil {
@@ -70,7 +59,8 @@ func searchProviderPOST(ctx context.Context, p model.SearchProvider, key, path s
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	res, err := searchProviderClient.Do(req)
+	client := &http.Client{Timeout: searchProviderTimeout, Transport: mcpclient.DefaultHTTPTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
 	if err != nil {
 		return searchProviderError(caller, ctx, err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/veken/veken-mcp-gateway/internal/base/infra"
+	"github.com/veken/veken-mcp-gateway/internal/enterprise"
 	"github.com/veken/veken-mcp-gateway/internal/model"
 	"github.com/veken/veken-mcp-gateway/internal/observation"
 	"github.com/veken/veken-mcp-gateway/internal/security"
@@ -205,6 +206,27 @@ func entryMetaFromContext(ctx context.Context, scope string) (entryType, entrySl
 }
 
 func (s *Gateway) AuthorizeTool(ctx context.Context, scope string, serverID uint, namespace, gatewayToolName, upstreamToolName string, annotations *mcp.ToolAnnotations, action string) error {
+	if s.EnterpriseCfg.Enabled {
+		p, ok := enterprise.PrincipalFromContext(ctx)
+		if !ok || !p.CompleteDataIdentity() {
+			return ErrUnauthorized
+		}
+		if s.EnterprisePolicies == nil {
+			return ErrForbidden
+		}
+		inv, _ := enterprise.InvocationFromContext(ctx)
+		if action == "list" {
+			inv = enterprise.ToolInvocation{VirtualMCPSlug: p.Slug, GatewayToolName: gatewayToolName}
+		}
+		if inv.GatewayToolName != gatewayToolName || inv.VirtualMCPSlug != p.Slug {
+			return ErrForbidden
+		}
+		d, err := s.EvaluateInvocation(ctx, p, inv)
+		if err != nil || !visible(d) || action != "list" && ((!d.Allowed && inv.ApprovalID == "") || inv.PolicyVersion != d.PolicyVersion || inv.ToolRevision != d.ToolRevision) {
+			return ErrForbidden
+		}
+		return nil
+	}
 	principal, _ := security.PrincipalFromContext(ctx)
 	if principal != nil && principal.APIKey != nil {
 		if !security.CheckAPIKeyAccess(principal.APIKey, scope, serverID, gatewayToolName) {

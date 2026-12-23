@@ -1,14 +1,17 @@
 package mcpclient
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -18,71 +21,174 @@ var (
 	cgnatPrefix       = netip.MustParsePrefix("100.64.0.0/10")
 )
 
-// NetworkPolicy governs outbound upstream IP validation for SSRF protection.
+// NetworkPolicy governs outbound upstream IP and hostname validation for SSRF protection.
 type NetworkPolicy struct {
 	BlockPrivateNetworks bool
-	AllowedCIDRs         []netip.Prefix
+	targets              []networkTarget
+}
+type networkTarget struct {
+	scheme, host, port string
+	prefix             netip.Prefix
 }
 
-// ParseNetworkPolicy parses string CIDR allowlists into a validated NetworkPolicy.
-func ParseNetworkPolicy(blockPrivate bool, cidrs []string) (NetworkPolicy, error) {
-	policy := NetworkPolicy{BlockPrivateNetworks: blockPrivate}
-	for _, raw := range cidrs {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return NetworkPolicy{}, fmt.Errorf("allowed CIDR must not be empty")
+// Every private exception names a port. Hostname exceptions additionally require a scheme.
+func ParseNetworkPolicy(block bool, entries []string) (NetworkPolicy, error) {
+	p := NetworkPolicy{BlockPrivateNetworks: block}
+	for _, raw := range entries {
+		t := networkTarget{}
+		entry := strings.TrimSpace(raw)
+		invalid := fmt.Errorf("invalid upstream allowlist entry %q: require scheme://host:port or ip[/prefix]:port", entry)
+		if strings.Contains(entry, "://") {
+			u, e := url.Parse(entry)
+			if e != nil || u.User != nil || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Hostname(), "*%") {
+				return NetworkPolicy{}, invalid
+			}
+			t.scheme, t.host, t.port = u.Scheme, strings.ToLower(u.Hostname()), u.Port()
+		} else {
+			host, port, e := net.SplitHostPort(entry)
+			if e != nil {
+				return NetworkPolicy{}, invalid
+			}
+			t.port = port
+			if ip, e := netip.ParseAddr(host); e == nil && ip.Zone() == "" {
+				ip = ip.Unmap()
+				t.prefix = netip.PrefixFrom(ip, ip.BitLen())
+			} else if prefix, e := netip.ParsePrefix(host); e == nil {
+				t.prefix = prefix.Masked()
+			} else {
+				return NetworkPolicy{}, invalid
+			}
 		}
-		prefix, err := netip.ParsePrefix(trimmed)
-		if err != nil {
-			return NetworkPolicy{}, fmt.Errorf("invalid CIDR %q: %w", raw, err)
+		n, e := strconv.ParseUint(t.port, 10, 16)
+		if e != nil || n == 0 || strconv.Itoa(int(n)) != t.port {
+			return NetworkPolicy{}, invalid
 		}
-		policy.AllowedCIDRs = append(policy.AllowedCIDRs, prefix)
+		p.targets = append(p.targets, t)
 	}
-	return policy, nil
+	return p, nil
 }
 
-// ValidateIP checks whether ip is permitted by the network policy.
 func (p NetworkPolicy) ValidateIP(ip netip.Addr) error {
 	if !p.BlockPrivateNetworks {
 		return nil
 	}
 	ip = ip.Unmap()
-	for _, prefix := range p.AllowedCIDRs {
-		if prefix.Contains(ip) {
-			return nil
-		}
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnatPrefix.Contains(ip) {
-		return fmt.Errorf("%w: %s", ErrBlockedNetwork, ip.String())
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || cgnatPrefix.Contains(ip) {
+		return fmt.Errorf("%w: %s", ErrBlockedNetwork, ip)
 	}
 	return nil
 }
 
-// NewHTTPTransport constructs a pooled http.Transport enforcing p at dial time.
+func (p NetworkPolicy) resolve(ctx context.Context, scheme, host, port string) ([]netip.Addr, error) {
+	host = strings.ToLower(host)
+	exact := false
+	for _, t := range p.targets {
+		if t.host == host && t.port == port && t.scheme == scheme {
+			exact = true
+			break
+		}
+	}
+	ip, e := netip.ParseAddr(host)
+	literal := e == nil
+	ips := []netip.Addr{ip}
+	if !literal {
+		if strings.TrimSuffix(host, ".") == "metadata.google.internal" {
+			return nil, ErrBlockedNetwork
+		}
+		lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		ips, e = net.DefaultResolver.LookupNetIP(lookup, "ip", host)
+		if e != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("%w: unresolved host", ErrBlockedNetwork)
+		}
+	}
+	for _, addr := range ips {
+		addr = addr.Unmap()
+		if p.ValidateIP(addr) == nil || (exact && (literal || addr.IsPrivate())) {
+			continue
+		}
+		allowed := false
+		for _, t := range p.targets {
+			if t.port == port && t.prefix.Contains(addr) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedNetwork, addr)
+		}
+	}
+	return ips, nil
+}
+
+func (p NetworkPolicy) ValidateURL(ctx context.Context, raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
+		return ErrBlockedNetwork
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	if n, e := strconv.ParseUint(port, 10, 16); e != nil || n == 0 {
+		return ErrBlockedNetwork
+	}
+	if !p.BlockPrivateNetworks {
+		return nil
+	}
+	_, err = p.resolve(ctx, u.Scheme, u.Hostname(), port)
+	return err
+}
+
+// Keep scheme validation at the dial boundary and pin the actual resolved IP.
+// No environment proxy or second resolution can change the destination.
 func (p NetworkPolicy) NewHTTPTransport() *http.Transport {
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(_ string, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	dial := func(ctx context.Context, scheme, network, address string) (net.Conn, error) {
+		if !p.BlockPrivateNetworks {
+			return dialer.DialContext(ctx, network, address)
+		}
+		host, port, e := net.SplitHostPort(address)
+		if e != nil {
+			return nil, e
+		}
+		ips, e := p.resolve(ctx, scheme, host, port)
+		if e != nil {
+			return nil, e
+		}
+		for _, ip := range ips {
+			var conn net.Conn
+			conn, e = dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if e == nil {
+				return conn, nil
 			}
-			addr, err := netip.ParseAddr(host)
-			if err != nil {
-				return err
-			}
-			return p.ValidateIP(addr)
-		},
+		}
+		return nil, e
 	}
 	return &http.Transport{
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          128,
-		MaxIdleConnsPerHost:   16,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dial(ctx, "http", network, address)
+		},
+		DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			raw, e := dial(ctx, "https", network, address)
+			if e != nil {
+				return nil, e
+			}
+			host, _, _ := net.SplitHostPort(address)
+			conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}})
+			timeout, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if e := conn.HandshakeContext(timeout); e != nil {
+				raw.Close()
+				return nil, e
+			}
+			return conn, nil
+		},
+		ForceAttemptHTTP2: true, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
+		IdleConnTimeout: 90 * time.Second, ExpectContinueTimeout: time.Second,
 	}
 }
 

@@ -85,7 +85,9 @@ func (m *OAuthTokenManager) Token(ctx context.Context, hc *http.Client, serverID
 		// TokenSource calls inside requests should use the passed hc with per-request deadlines via hc if needed,
 		// or construct fresh token requests respecting ctx cancellation cleanly.
 		entry = cachedSource{source: oauth2.ReuseTokenSource(nil, &ctxTokenSource{hc: hc, cc: cc})}
-		m.sources[key] = entry
+		if serverID != 0 {
+			m.sources[key] = entry
+		} // previews must never share tokens
 	}
 	m.mu.Unlock()
 
